@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
+export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
+
 export const metadata: Metadata = {
   title: "SureTag — Warranty records you can verify",
   description: "Register products, check warranty coverage and review transparent claim decisions powered by TapeOut on X Layer.",
