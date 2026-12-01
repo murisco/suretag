@@ -12,6 +12,14 @@ SureTag helps merchants register products and helps customers check warranty cov
 - Seller claims: complaint text is encrypted off-chain in Railway Postgres and linked to the on-chain ClaimSubmitted event by its evidence hash and transaction hash. Seller access requires a signed wallet challenge.
 - Demo mode: enabled only when `NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS` is unset.
 
+## Finding warranties without a product ID
+
+The customer page includes **My Warranties**. A customer connects the X Layer wallet registered as the warranty owner; the app searches the indexed `WarrantyRegistered` event logs for that owner and verifies each result against the registry's current `getWarranty` state. This is a read-only lookup and does not ask the customer to sign a transaction. Searches are paged in recent block windows, with a **Search older registrations** option for older records. If the public RPC cannot serve the requested log range, the app reports the scan error rather than treating it as an empty result.
+
+For new registrations, SureTag stores the short, random `STG-...` product ID as a zero-padded UTF-8 value in the contract's existing `bytes32` product ID field. That lets the ID be recovered from the public registration event without changing or redeploying the contract. Product ID lookup supports both this format and the older keccak-hashed format.
+
+**Legacy limitation:** earlier records stored only `keccak256(productId)` onchain. A one-way hash cannot reveal the original human-readable ID. My Warranties can still find these records by owner and show their on-chain bytes32 reference (the `0x...` value), which the app accepts for viewing and claim submission. Product names and brand labels are not stored in the old onchain record, so they may display as generic metadata on a different device.
+
 ## Stack
 
 Next.js, TypeScript, Tailwind CSS, viem, Solidity, PostgreSQL, AES-256-GCM.
