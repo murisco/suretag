@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
     const address = typeof body.address === "string" ? body.address : "";
     const action = typeof body.action === "string" ? body.action : "";
     if (!isAddress(address)) return Response.json({ error: "A valid wallet address is required." }, { status: 400 });
-    if (!(action === "submit" || action === "seller-inbox" || /^seller-status:[a-f0-9-]{36}$/i.test(action))) {
+    if (!(action === "submit" || action === "seller-inbox" || action === "seller-products" || action === "seller-product-register" || /^seller-status:[a-f0-9-]{36}$/i.test(action))) {
       return Response.json({ error: "Unsupported wallet challenge action." }, { status: 400 });
     }
 
