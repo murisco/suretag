@@ -447,7 +447,6 @@ export default function SureTagApp() {
     }
     if (!walletAddress || walletChain !== 196) {
       await connectWallet();
-      setWarrantySearchMessage("Connect the customer wallet on X Layer, then tap Find My Warranties again.");
       return;
     }
 
@@ -484,7 +483,7 @@ export default function SureTagApp() {
 
       const hashes = Array.from(new Set(
         logs.map(log => String(log.args.productId).toLowerCase())
-      )) as Hex[];
+      )).map(value => value as Hex);
 
       const discovered: ProductRecord[] = [];
       for (let i = 0; i < hashes.length; i += 5) {
@@ -739,7 +738,7 @@ export default function SureTagApp() {
               </form>
               <div className="mt-5 rounded-xl border border-[#dce8df] bg-[#f7fbf8] p-4">
                 <div className="flex items-center gap-2">
-                  <Wallet size={16} className="text-[#238052}"/>
+                  <Wallet size={16} className="text-[#238052]"/>
                   <div className="font-extrabold text-[13px] text-[#244333]">Lost your product ID?</div>
                 </div>
                 <p className="mt-2 text-[11px] leading-5 text-[#7b8a81]">
