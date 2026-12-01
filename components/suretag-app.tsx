@@ -1,0 +1,545 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  createPublicClient, createWalletClient, custom, defineChain, http,
+  isAddress, keccak256, stringToHex, toHex, type Address, type Hex
+} from "viem";
+import {
+  ArrowDownRight, ArrowRight, BadgeCheck, Box, Check, CheckCircle2,
+  ChevronDown, CircleHelp, Clock3, ExternalLink, Fingerprint, Link2,
+  LockKeyhole, Menu, PackageCheck, QrCode, ScanSearch, ShieldCheck,
+  Sparkles, Store, Wallet, X, Zap
+} from "lucide-react";
+
+declare global {
+  interface Window {
+    ethereum?: { request: (args: { method: string; params?: unknown[] }) => Promise<unknown> };
+  }
+}
+
+const X_LAYER = defineChain({
+  id: 196,
+  name: "X Layer",
+  nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 },
+  rpcUrls: { default: { http: [process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech"] } },
+  blockExplorers: { default: { name: "OKX Explorer", url: "https://www.okx.com/web3/explorer/xlayer" } },
+});
+
+const PROCESSOR = "0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF" as Address;
+const PROCESSOR_LINK = "https://www.okx.com/web3/explorer/xlayer/address/0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF";
+const REGISTRY_ADDRESS = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
+
+const TAPEOUT_ABI = [{
+  type: "function", name: "eval", stateMutability: "view",
+  inputs: [{ name: "id", type: "uint256" }, { name: "inputs", type: "bytes" }],
+  outputs: [{ name: "outputs", type: "bytes" }]
+}] as const;
+
+const REGISTRY_ABI = [
+  { type: "function", name: "registerWarranty", stateMutability: "nonpayable",
+    inputs: [{name:"productId",type:"bytes32"},{name:"owner",type:"address"},{name:"purchasedAt",type:"uint64"},{name:"expiresAt",type:"uint64"},{name:"metadataHash",type:"bytes32"}], outputs: [] },
+  { type: "function", name: "getWarranty", stateMutability: "view",
+    inputs: [{name:"productId",type:"bytes32"}],
+    outputs: [{name:"warranty",type:"tuple",components:[
+      {name:"seller",type:"address"},{name:"owner",type:"address"},{name:"purchasedAt",type:"uint64"},{name:"expiresAt",type:"uint64"},{name:"metadataHash",type:"bytes32"},{name:"exists",type:"bool"}
+    ]}] },
+  { type: "function", name: "previewClaim", stateMutability: "view",
+    inputs: [{name:"productId",type:"bytes32"}],
+    outputs: [{name:"recordExists",type:"bool"},{name:"active",type:"bool"},{name:"inputMask",type:"uint8"},{name:"circuitOutput",type:"bytes"},{name:"approved",type:"bool"},{name:"circuitHealthy",type:"bool"}] },
+  { type: "function", name: "submitClaim", stateMutability: "nonpayable",
+    inputs: [{name:"productId",type:"bytes32"},{name:"evidenceHash",type:"bytes32"}], outputs: [{name:"approved",type:"bool"}] },
+  { type: "event", name: "WarrantyRegistered", anonymous: false,
+    inputs: [{name:"productId",type:"bytes32",indexed:true},{name:"seller",type:"address",indexed:true},{name:"owner",type:"address",indexed:true},{name:"purchasedAt",type:"uint64",indexed:false},{name:"expiresAt",type:"uint64",indexed:false},{name:"metadataHash",type:"bytes32",indexed:false}] },
+  { type: "event", name: "ClaimSubmitted", anonymous: false,
+    inputs: [{name:"productId",type:"bytes32",indexed:true},{name:"claimant",type:"address",indexed:true},{name:"evidenceHash",type:"bytes32",indexed:false},{name:"approved",type:"bool",indexed:false},{name:"inputMask",type:"uint8",indexed:false},{name:"circuitOutput",type:"bytes",indexed:false},{name:"circuitHealthy",type:"bool",indexed:false},{name:"submittedAt",type:"uint64",indexed:false}] }
+] as const;
+
+const publicClient = createPublicClient({ chain: X_LAYER, transport: http() });
+
+type ProductRecord = {
+  serial: string; hash: Hex; name: string; brand: string; seller: string; owner: string;
+  purchasedAt: number; expiresAt: number; metadataHash: Hex; exists: boolean; demo: boolean;
+};
+type CircuitCheck = { both: string; one: string; healthy: boolean; checkedAt: string };
+type ClaimResult = { approved: boolean; healthy: boolean; inputMask: number; output: string; txHash?: string; demo: boolean };
+
+const dateLabel = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { year:"numeric", month:"short", day:"numeric" });
+const shortAddress = (value: string) => value && value.length > 14 ? value.slice(0, 7) + "…" + value.slice(-5) : value;
+const productHash = (serial: string) => keccak256(stringToHex(serial.trim().toUpperCase()));
+const daysLeft = (expiresAt: number) => Math.ceil((expiresAt * 1000 - Date.now()) / 86400000);
+
+function getDemoProducts(): ProductRecord[] {
+  const now = Math.floor(Date.now() / 1000);
+  const saved = typeof window !== "undefined" ? localStorage.getItem("suretag-demo-products") : null;
+  const fromStorage = saved ? JSON.parse(saved) as ProductRecord[] : [];
+  const sample: ProductRecord = {
+    serial: "STG-DEMO-001",
+    hash: productHash("STG-DEMO-001"),
+    name: "Studio Headphones",
+    brand: "Northstar Audio",
+    seller: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
+    owner: "0x8ba1f109551bD432803012645Ac136ddd64DBA72",
+    purchasedAt: now - 48 * 86400,
+    expiresAt: now + 317 * 86400,
+    metadataHash: productHash("sample-metadata-northstar-headphones"),
+    exists: true,
+    demo: true
+  };
+  return [sample, ...fromStorage];
+}
+
+export default function SureTagApp() {
+  const registryConfigured = Boolean(REGISTRY_ADDRESS && isAddress(REGISTRY_ADDRESS));
+  const [walletAddress, setWalletAddress] = useState<Address | null>(null);
+  const [walletChain, setWalletChain] = useState<number | null>(null);
+  const [circuit, setCircuit] = useState<CircuitCheck | null>(null);
+  const [circuitLoading, setCircuitLoading] = useState(true);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [record, setRecord] = useState<ProductRecord | null>(null);
+  const [lookupValue, setLookupValue] = useState("STG-DEMO-001");
+  const [productName, setProductName] = useState("Studio Headphones");
+  const [brand, setBrand] = useState("Northstar Audio");
+  const [ownerValue, setOwnerValue] = useState("");
+  const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0,10));
+  const [warrantyDays, setWarrantyDays] = useState("365");
+  const [claimNote, setClaimNote] = useState("Product stopped powering on during normal use.");
+  const [claimResult, setClaimResult] = useState<ClaimResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<"customer" | "merchant">("customer");
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    runCircuitCheck();
+    loadDemoSample();
+  }, []);
+
+  function loadDemoSample() {
+    const sample = getDemoProducts()[0];
+    setRecord(sample);
+  }
+
+  async function runCircuitCheck() {
+    setCircuitLoading(true);
+    try {
+      const [both, one] = await Promise.all([
+        publicClient.readContract({ address: PROCESSOR, abi: TAPEOUT_ABI, functionName: "eval", args: [1n, "0x03"] }),
+        publicClient.readContract({ address: PROCESSOR, abi: TAPEOUT_ABI, functionName: "eval", args: [1n, "0x01"] })
+      ]);
+      const healthy = both === "0x01" && one === "0x00";
+      setCircuit({ both, one, healthy, checkedAt: new Date().toLocaleTimeString() });
+    } catch (e) {
+      setCircuit({ both: "Unavailable", one: "Unavailable", healthy: false, checkedAt: "RPC unavailable" });
+      setError("Could not read the TapeOut circuit from X Layer. Try refreshing the circuit check.");
+    } finally {
+      setCircuitLoading(false);
+    }
+  }
+
+  async function connectWallet() {
+    setError(""); setNotice("");
+    if (!window.ethereum) {
+      setError("No EVM wallet detected. Open SureTag in an OKX Wallet or MetaMask browser, or install a wallet extension.");
+      return;
+    }
+    try {
+      const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum) });
+      const addresses = await wallet.requestAddresses();
+      let chainId = await wallet.getChainId();
+      if (chainId !== 196) {
+        await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
+        chainId = await wallet.getChainId();
+      }
+      setWalletAddress(addresses[0] || null);
+      setWalletChain(chainId);
+      setNotice("Wallet connected to X Layer.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Wallet connection was cancelled.");
+    }
+  }
+
+  async function getWalletClient() {
+    if (!window.ethereum) throw new Error("No EVM wallet detected.");
+    const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum) });
+    const addresses = await wallet.requestAddresses();
+    const chainId = await wallet.getChainId();
+    if (chainId !== 196) throw new Error("Switch your wallet to X Layer mainnet (chain ID 196) first.");
+    if (!addresses[0]) throw new Error("No wallet account is connected.");
+    return { wallet, account: addresses[0] };
+  }
+
+  function storeProductMetadata(product: ProductRecord) {
+    const saved = getDemoProducts().filter(p => p.serial !== "STG-DEMO-001" && p.serial !== product.serial);
+    saved.push(product);
+    localStorage.setItem("suretag-demo-products", JSON.stringify(saved));
+    localStorage.setItem("suretag-meta-" + product.serial, JSON.stringify({ name: product.name, brand: product.brand }));
+  }
+
+  async function registerProduct(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setNotice(""); setBusy(true); setClaimResult(null);
+    try {
+      const owner = ownerValue.trim();
+      if (!isAddress(owner)) throw new Error("Enter a valid X Layer wallet address for the product owner.");
+      const bought = Math.floor(new Date(purchaseDate + "T12:00:00").getTime() / 1000);
+      const expiry = bought + Number(warrantyDays) * 86400;
+      if (!Number.isFinite(bought) || bought <= 0 || expiry <= bought) throw new Error("Check the purchase date and warranty duration.");
+      const serial = "STG-" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
+      const hash = productHash(serial);
+      const metadataHash = keccak256(stringToHex(JSON.stringify({ name: productName.trim(), brand: brand.trim(), serial })));
+      const product: ProductRecord = {
+        serial, hash, name: productName.trim(), brand: brand.trim(),
+        seller: walletAddress || "DEMO SELLER",
+        owner, purchasedAt: bought, expiresAt: expiry, metadataHash,
+        exists: true, demo: !registryConfigured
+      };
+
+      if (registryConfigured) {
+        const { wallet, account } = await getWalletClient();
+        const tx = await wallet.writeContract({
+          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "registerWarranty",
+          args: [hash, owner as Address, BigInt(bought), BigInt(expiry), metadataHash],
+          account
+        });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: tx });
+        if (receipt.status !== "success") throw new Error("The registration transaction was not successful.");
+        product.seller = account;
+        product.demo = false;
+        storeProductMetadata(product);
+        setNotice("Warranty registered on X Layer. Transaction: " + tx);
+      } else {
+        storeProductMetadata(product);
+        setNotice("Demo record created locally. It is not an on-chain warranty record.");
+      }
+      setRecord(product);
+      setLookupValue(serial);
+      setActiveTab("customer");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not register this product.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function lookupProduct(event?: React.FormEvent<HTMLFormElement>) {
+    event?.preventDefault(); setError(""); setNotice(""); setClaimResult(null);
+    const serial = lookupValue.trim().toUpperCase();
+    if (!serial) { setError("Enter a SureTag product ID."); return; }
+    setBusy(true);
+    try {
+      const hash = productHash(serial);
+      if (registryConfigured) {
+        const raw: any = await publicClient.readContract({
+          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "getWarranty", args: [hash]
+        });
+        const w = raw as any;
+        if (!w.exists) throw new Error("No on-chain warranty record was found for that ID.");
+        const localMeta = localStorage.getItem("suretag-meta-" + serial);
+        const meta = localMeta ? JSON.parse(localMeta) : {};
+        setRecord({
+          serial, hash, name: meta.name || "Registered product", brand: meta.brand || "Product metadata hidden",
+          seller: w.seller, owner: w.owner, purchasedAt: Number(w.purchasedAt),
+          expiresAt: Number(w.expiresAt), metadataHash: w.metadataHash, exists: true, demo: false
+        });
+        setNotice("Warranty record loaded from X Layer.");
+      } else {
+        const found = getDemoProducts().find(p => p.serial.toUpperCase() === serial);
+        if (!found) throw new Error("No local demo record found. Try STG-DEMO-001 or register a demo product.");
+        setRecord(found);
+        setNotice("Loaded a local demo record. This is not stored on X Layer.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not look up this product.");
+      setRecord(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitClaim(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(""); setNotice(""); setBusy(true); setClaimResult(null);
+    if (!record) { setBusy(false); setError("Look up a product before submitting a claim."); return; }
+    try {
+      const evidenceHash = keccak256(stringToHex(claimNote.trim()));
+      if (claimNote.trim().length < 8) throw new Error("Add a short description of the issue first.");
+      if (registryConfigured && !record.demo) {
+        const { wallet, account } = await getWalletClient();
+        if (account.toLowerCase() !== record.owner.toLowerCase()) throw new Error("Connect the registered product owner's wallet to submit this claim.");
+        const preview: any = await publicClient.readContract({
+          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "previewClaim", args: [record.hash]
+        });
+        const tx = await wallet.writeContract({
+          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "submitClaim",
+          args: [record.hash, evidenceHash], account
+        });
+        const receipt = await publicClient.waitForTransactionReceipt({ hash: tx });
+        if (receipt.status !== "success") throw new Error("The claim transaction failed.");
+        setClaimResult({
+          approved: Boolean(preview.approved), healthy: Boolean(preview.circuitHealthy),
+          inputMask: Number(preview.inputMask), output: preview.circuitOutput as string,
+          txHash: tx, demo: false
+        });
+        setNotice("Claim decision recorded on X Layer. Review the transaction receipt below.");
+      } else {
+        const active = Math.floor(Date.now()/1000) <= record.expiresAt;
+        const inputMask = (record.exists ? 1 : 0) | (active ? 2 : 0);
+        const output = await publicClient.readContract({
+          address: PROCESSOR, abi: TAPEOUT_ABI, functionName: "eval",
+          args: [1n, toHex(inputMask, { size: 1 })]
+        });
+        const healthy = output === "0x00" || output === "0x01";
+        setClaimResult({
+          approved: healthy && output === "0x01", healthy, inputMask, output,
+          demo: true
+        });
+        setNotice("TapeOut evaluated the demo claim, but no SureTag claim transaction was submitted.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not evaluate the claim.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const activeDays = record ? daysLeft(record.expiresAt) : 0;
+  const isActive = record ? activeDays >= 0 : false;
+  const productLabel = record?.name || "No product selected";
+
+  return (
+    <main className="min-h-screen overflow-hidden">
+      <div className="bg-[#102b21] text-white">
+        <div className="container-shell flex min-h-9 items-center justify-between gap-4 text-[11px]">
+          <div className="flex items-center gap-2 text-emerald-100/80">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#75e3a4]" />
+            Built for X Layer TapeOut Accelerate
+          </div>
+          <div className="flex items-center gap-2 text-emerald-100/80">
+            <span className="hidden sm:inline">X Layer mainnet · Chain 196</span>
+            <span className="sm:hidden">X Layer · 196</span>
+            <span className="text-emerald-200">•</span>
+            <span>{registryConfigured ? "Registry configured" : "Demo mode"}</span>
+          </div>
+        </div>
+      </div>
+
+      <header className="container-shell flex h-[76px] items-center justify-between">
+        <a href="#" className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-[13px] bg-[#126744] text-white shadow-lg shadow-emerald-950/10"><ShieldCheck size={22}/></span>
+          <span className="text-[19px] font-extrabold tracking-[-.04em]">suretag<span className="text-[#25a76c]">.</span></span>
+        </a>
+        <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#5e7168] md:flex">
+          <a href="#how-it-works" className="hover:text-[#126744]">How it works</a>
+          <a href="#lookup" className="hover:text-[#126744]">Check a warranty</a>
+          <a href="#tapeout" className="hover:text-[#126744]">TapeOut layer</a>
+          <a href="#merchant" className="hover:text-[#126744]">For merchants</a>
+        </nav>
+        <div className="hidden sm:block">
+          <button onClick={connectWallet} className="btn-secondary text-[12px]">
+            <Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}
+          </button>
+        </div>
+        <button className="rounded-xl border border-[#e2e9e4] p-2 md:hidden" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">
+          {menuOpen ? <X size={19}/> : <Menu size={19}/>}
+        </button>
+      </header>
+      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><button onClick={connectWallet} className="btn-secondary">Connect wallet</button></div></div>}
+
+      <section className="container-shell grid items-center gap-12 pb-16 pt-10 md:grid-cols-[1.05fr_.95fr] md:pb-24 md:pt-16">
+        <div>
+          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#d9e9df] bg-white px-3 py-1.5 text-[11px] font-bold text-[#327557]">
+            <Sparkles size={13}/> WARRANTY RECORDS, MADE VERIFIABLE
+          </div>
+          <h1 className="max-w-[650px] text-[43px] font-black leading-[1.04] tracking-[-.065em] text-[#142c22] sm:text-[56px] md:text-[64px]">
+            A warranty should be a <span className="text-[#15945c]">promise you can check.</span>
+          </h1>
+          <p className="mt-6 max-w-[530px] text-[16px] leading-7 text-[#65776d]">
+            Register a product once. Give its owner a warranty record they can find, check and use when something goes wrong. No more searching through old receipts and confusing paperwork.
+          </p>
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            <a href="#lookup" className="btn-primary">Check a warranty <ArrowRight size={16}/></a>
+            <a href="#merchant" className="btn-secondary">Register a product <Store size={16}/></a>
+          </div>
+          <div className="mt-9 flex flex-wrap items-center gap-x-7 gap-y-3 text-[11px] font-semibold text-[#718078]">
+            <span className="flex items-center gap-2"><LockKeyhole size={14} className="text-[#17885a]"/> Wallet-signed records</span>
+            <span className="flex items-center gap-2"><Fingerprint size={14} className="text-[#17885a]"/> Verifiable decisions</span>
+            <span className="flex items-center gap-2"><Zap size={14} className="text-[#17885a]"/> TapeOut powered</span>
+          </div>
+        </div>
+
+        <div className="relative">
+          <div className="absolute -right-6 -top-8 h-52 w-52 rounded-full bg-[#bff0d0] blur-3xl opacity-60"/>
+          <div className="relative rounded-[28px] border border-[#dce8df] bg-white p-5 shadow-soft sm:p-7">
+            <div className="flex items-center justify-between">
+              <div><div className="eyebrow">Product passport</div><div className="mt-1 text-sm font-bold text-[#253e32]">Customer warranty view</div></div>
+              <span className="rounded-full bg-[#e9f8ef] px-3 py-1.5 text-[10px] font-extrabold text-[#16754b]">VERIFIED FORMAT</span>
+            </div>
+            <div className="mt-6 rounded-2xl bg-[#f3f7f4] p-4">
+              <div className="flex items-center gap-4">
+                <div className="flex h-[74px] w-[74px] items-center justify-center rounded-xl bg-[#dcece2] text-[#286847]"><PackageCheck size={34}/></div>
+                <div><div className="text-[10px] font-bold uppercase tracking-[.13em] text-[#819188]">Northstar Audio</div><div className="mt-1 text-[18px] font-extrabold tracking-tight text-[#1a3528]">Studio Headphones</div><div className="mt-1 text-[11px] text-[#819188]">STG-DEMO-001</div></div>
+              </div>
+              <div className="my-5 h-px bg-[#dfe8e2]"/>
+              <div className="grid grid-cols-2 gap-4">
+                <div><div className="text-[10px] text-[#839087]">Purchase date</div><div className="mt-1 text-[12px] font-bold text-[#314c3d]">Oct 14, 2026</div></div>
+                <div><div className="text-[10px] text-[#839087]">Warranty ends</div><div className="mt-1 text-[12px] font-bold text-[#314c3d]">Oct 14, 2027</div></div>
+              </div>
+            </div>
+            <div className="mt-4 flex items-center justify-between rounded-xl border border-[#dcece2] bg-[#f6fbf7] p-3">
+              <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#d9f2e2] text-[#16834f]"><Check size={14}/></span><span className="text-[11px] font-bold text-[#2a5940]">Warranty active</span></div>
+              <span className="text-[10px] font-semibold text-[#789083]">Example preview</span>
+            </div>
+            <div className="mt-5 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-[#f8faf8] p-3"><div className="text-[14px] font-black text-[#1a6d48]">01</div><div className="mt-1 text-[9px] font-semibold text-[#829087]">Register</div></div>
+              <div className="rounded-xl bg-[#f8faf8] p-3"><div className="text-[14px] font-black text-[#1a6d48]">02</div><div className="mt-1 text-[9px] font-semibold text-[#829087]">Verify</div></div>
+              <div className="rounded-xl bg-[#f8faf8] p-3"><div className="text-[14px] font-black text-[#1a6d48]">03</div><div className="mt-1 text-[9px] font-semibold text-[#829087]">Claim</div></div>
+            </div>
+            <div className="mt-4 text-center text-[9px] text-[#98a59d]">Illustrative product preview · not an on-chain record</div>
+          </div>
+        </div>
+      </section>
+
+      {(error || notice) && <div className="container-shell mb-6">
+        {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+        {notice && <div role="status" className="rounded-xl border border-[#d5eadc] bg-[#f0faf3] px-4 py-3 text-sm text-[#226746]">{notice}</div>}
+      </div>}
+
+      <section id="lookup" className="scroll-mt-6 border-y border-[#e6ece7] bg-white py-16">
+        <div className="container-shell">
+          <div className="mx-auto max-w-[650px] text-center">
+            <div className="eyebrow">For product owners</div>
+            <h2 className="mt-3 text-[34px] font-black tracking-[-.05em] text-[#173327]">Your warranty, in reach.</h2>
+            <p className="mt-3 text-sm leading-6 text-[#738278]">Enter the SureTag ID on your product card or receipt. Check coverage and review the decision rules before you submit a claim.</p>
+          </div>
+          <div className="mx-auto mt-8 grid max-w-[980px] gap-5 lg:grid-cols-[.82fr_1.18fr]">
+            <div className="panel p-5 sm:p-6">
+              <div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e7f4eb] text-[#19794d]"><ScanSearch size={19}/></span><div><div className="font-extrabold text-[#1d382b]">Find a product</div><div className="text-[11px] text-[#829087]">Search by SureTag ID</div></div></div>
+              <form onSubmit={lookupProduct} className="mt-6">
+                <label className="mb-2 block text-[11px] font-bold text-[#607469]" htmlFor="lookup-id">PRODUCT ID</label>
+                <input id="lookup-id" className="field mono text-[13px]" value={lookupValue} onChange={e=>setLookupValue(e.target.value)} placeholder="STG-XXXXXXXXXX"/>
+                <button type="submit" disabled={busy} className="btn-primary mt-3 w-full disabled:opacity-60">{busy ? "Checking…" : "Check warranty"} <ArrowRight size={15}/></button>
+              </form>
+              <div className="mt-5 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[11px] leading-5 text-[#7a8981]"><QrCode size={15} className="mt-0.5 shrink-0 text-[#31805b]"/> QR code support can point directly to this product lookup. You can also copy a product ID from its warranty card.</div>
+              <div className="mt-4 text-[10px] text-[#9aa69f]">Try the sample ID: <button className="font-bold text-[#267d54] underline" onClick={()=>{setLookupValue("STG-DEMO-001");setRecord(getDemoProducts()[0]);setNotice("Loaded the sample product. Demo data is not on-chain.");}}>STG-DEMO-001</button></div>
+            </div>
+
+            <div className="panel min-h-[310px] p-5 sm:p-6">
+              {record ? <>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div><div className="eyebrow">Warranty record</div><h3 className="mt-1 text-[21px] font-extrabold tracking-tight text-[#1c3729]">{record.name}</h3><div className="mt-1 text-[11px] text-[#809087]">{record.brand} · {record.serial}</div></div>
+                  <span className={"rounded-full px-3 py-1.5 text-[10px] font-extrabold " + (isActive ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{isActive ? "● WARRANTY ACTIVE" : "● WARRANTY EXPIRED"}</span>
+                </div>
+                <div className="mt-6 grid grid-cols-2 gap-4">
+                  <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Purchased</div><div className="mt-1 text-[13px] font-bold text-[#314b3b]">{dateLabel(record.purchasedAt)}</div></div>
+                  <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Expires</div><div className="mt-1 text-[13px] font-bold text-[#314b3b]">{dateLabel(record.expiresAt)}</div></div>
+                  <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Seller wallet</div><div className="mono mt-1 text-[11px] font-semibold text-[#314b3b]">{shortAddress(record.seller)}</div></div>
+                  <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Owner wallet</div><div className="mono mt-1 text-[11px] font-semibold text-[#314b3b]">{shortAddress(record.owner)}</div></div>
+                </div>
+                <div className="mt-4 flex items-center justify-between border-t border-[#edf1ed] pt-4">
+                  <div className="text-[11px] text-[#85938a]">{isActive ? activeDays + " days remaining" : "Coverage period ended"}</div>
+                  <span className={"rounded-md px-2 py-1 text-[9px] font-extrabold " + (record.demo ? "bg-amber-50 text-amber-700" : "bg-[#e9f7ed] text-[#16774a]")}>{record.demo ? "DEMO RECORD" : "X LAYER RECORD"}</span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[10px] text-[#a0aaa4]">Metadata fingerprint</span><span className="mono max-w-[65%] truncate text-[10px] text-[#75857b]">{record.metadataHash}</span></div>
+                <div className="mt-5 border-t border-[#edf1ed] pt-5">
+                  <div className="mb-3 flex items-center justify-between"><div className="font-bold text-[#284536]">Submit a warranty claim</div><span className="text-[10px] text-[#87958d]">Evidence fingerprint only</span></div>
+                  <form onSubmit={submitClaim} className="flex flex-col gap-2 sm:flex-row">
+                    <input className="field text-[12px]" value={claimNote} onChange={e=>setClaimNote(e.target.value)} aria-label="Describe the issue" placeholder="Describe the issue"/>
+                    <button disabled={busy} type="submit" className="btn-primary shrink-0 disabled:opacity-60">{busy ? "Evaluating…" : "Evaluate claim"} <ArrowRight size={14}/></button>
+                  </form>
+                  {claimResult && <div className="mt-4 rounded-xl border border-[#e3ebe5] bg-[#f8fbf8] p-4">
+                    <div className="flex items-center gap-2">
+                      {claimResult.approved ? <CheckCircle2 size={18} className="text-[#18814f]"/> : <CircleHelp size={18} className="text-[#a46b37]"/>}
+                      <div className="text-[13px] font-extrabold text-[#244333]">{claimResult.approved ? "Circuit decision: eligible" : "Circuit decision: not eligible"}</div>
+                      <span className="ml-auto text-[9px] font-extrabold text-[#87958c]">{claimResult.demo ? "DEMO EVALUATION" : "ON-CHAIN CLAIM"}</span>
+                    </div>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-[10px]">
+                      <div className="rounded-lg bg-white p-2"><div className="text-[#95a29a]">Inputs</div><div className="mono mt-1 font-bold text-[#335440]">0x{claimResult.inputMask.toString(16).padStart(2,"0")}</div></div>
+                      <div className="rounded-lg bg-white p-2"><div className="text-[#95a29a]">Output</div><div className="mono mt-1 font-bold text-[#335440]">{claimResult.output}</div></div>
+                      <div className="rounded-lg bg-white p-2"><div className="text-[#95a29a]">Circuit</div><div className="mt-1 font-bold text-[#335440]">#1 AND</div></div>
+                    </div>
+                    {claimResult.txHash && <a className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold text-[#187b50]" target="_blank" rel="noreferrer" href={"https://www.okx.com/web3/explorer/xlayer/tx/" + claimResult.txHash}>View transaction <ExternalLink size={11}/></a>}
+                    {claimResult.demo && <p className="mt-3 text-[10px] leading-4 text-[#8b7860]">This was a live read-only TapeOut circuit check for a local demo record. It did not create a SureTag on-chain claim.</p>}
+                    {!claimResult.healthy && <p className="mt-2 text-[10px] text-red-700">Circuit was unavailable or returned an invalid response. SureTag fails closed.</p>}
+                  </div>}
+                </div>
+              </> : <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#edf5ef] text-[#258052]"><Box size={22}/></span><div className="mt-4 font-bold text-[#345041]">No warranty selected</div><p className="mt-1 max-w-[240px] text-[11px] leading-5 text-[#8a9890]">Enter a SureTag ID to see the product record and claim options.</p></div>}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how-it-works" className="container-shell py-16">
+        <div className="max-w-[620px]"><div className="eyebrow">A clearer process</div><h2 className="mt-3 text-[34px] font-black tracking-[-.05em] text-[#173327]">From registration to resolution.</h2><p className="mt-3 text-sm leading-6 text-[#77867d]">A simple journey for customers, backed by a decision that can be checked independently.</p></div>
+        <div className="mt-8 grid gap-4 md:grid-cols-3">
+          {[
+            {n:"01",icon:<Store size={20}/>,title:"Merchant registers",body:"The seller creates a warranty record and assigns it to the customer's wallet. Only a metadata fingerprint is written onchain."},
+            {n:"02",icon:<QrCode size={20}/>,title:"Customer checks",body:"The customer searches the product ID or scans a QR code to view the seller, purchase date and warranty expiry."},
+            {n:"03",icon:<BadgeCheck size={20}/>,title:"Claim is evaluated",body:"The registry asks a TapeOut circuit to evaluate record existence and warranty status, then records the result on X Layer."}
+          ].map(x=><div key={x.n} className="panel p-6"><div className="flex items-center justify-between"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#eaf5ed] text-[#1d8151]">{x.icon}</span><span className="text-[11px] font-black text-[#aab7ae]">{x.n}</span></div><h3 className="mt-5 text-[17px] font-extrabold text-[#234332]">{x.title}</h3><p className="mt-2 text-[12px] leading-6 text-[#7b8a81]">{x.body}</p></div>)}
+        </div>
+      </section>
+
+      <section id="tapeout" className="border-y border-[#e3ebe5] bg-[#eef5f0] py-16">
+        <div className="container-shell grid gap-8 lg:grid-cols-[.95fr_1.05fr]">
+          <div>
+            <div className="eyebrow">The verification layer</div>
+            <h2 className="mt-3 max-w-[480px] text-[34px] font-black leading-tight tracking-[-.05em] text-[#173327]">A small circuit. A decision anyone can replay.</h2>
+            <p className="mt-4 max-w-[480px] text-sm leading-6 text-[#708177]">SureTag reuses an existing TapeOut AND circuit on X Layer. The registry sends two bits into the circuit: does this product record exist, and is its warranty still active? Both must be true for an eligible result.</p>
+            <a href="https://github.com/NetLayerLabs/Cerebr" target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 text-[12px] font-extrabold text-[#17794e]">Circuit source: Cerebr by NetLayer Labs <ExternalLink size={13}/></a>
+            <div className="mt-6 flex items-center gap-3 rounded-xl border border-[#dce8df] bg-white p-4">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#e8f6ed] text-[#188052]"><ShieldCheck size={18}/></span>
+              <div><div className="text-[12px] font-bold text-[#31503e]">Fail-closed claim logic</div><div className="mt-1 text-[10px] text-[#819086]">If the TapeOut circuit cannot be read, the contract does not approve a claim.</div></div>
+            </div>
+          </div>
+          <div className="rounded-[24px] bg-[#112c22] p-5 text-white shadow-soft sm:p-7">
+            <div className="flex items-start justify-between gap-4"><div><div className="text-[10px] font-extrabold uppercase tracking-[.16em] text-emerald-200/70">Live circuit check</div><div className="mt-1 text-[19px] font-extrabold">TapeOut · Cerebr processor</div></div><span className={"rounded-full px-3 py-1.5 text-[9px] font-extrabold " + (circuit?.healthy ? "bg-[#dcfce7] text-[#166534]" : "bg-white/10 text-emerald-100")}>{circuitLoading ? "CHECKING" : circuit?.healthy ? "LIVE & VERIFIED" : "UNAVAILABLE"}</span></div>
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">NETWORK</div><div className="mt-1 text-[13px] font-bold">X Layer · 196</div></div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">CIRCUIT</div><div className="mt-1 text-[13px] font-bold">#1 · AND · 2 → 1</div></div>
+            </div>
+            <div className="mt-4 rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">PROCESSOR CONTRACT</div><a href={PROCESSOR_LINK} target="_blank" rel="noreferrer" className="mono mt-1 block text-[10px] text-emerald-200 underline decoration-emerald-200/30 underline-offset-4">{PROCESSOR}</a></div>
+            <div className="mt-4 space-y-3">
+              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3"><div><div className="text-[11px] font-bold">Input [1, 1]</div><div className="mt-1 text-[9px] text-emerald-100/50">Record exists · Warranty active</div></div><div className="text-right"><div className="mono text-[13px] font-black">{circuit?.both || "…"}</div><div className="text-[9px] text-emerald-100/50">Expected 0x01</div></div></div>
+              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3"><div><div className="text-[11px] font-bold">Input [1, 0]</div><div className="mt-1 text-[9px] text-emerald-100/50">Record exists · Warranty expired</div></div><div className="text-right"><div className="mono text-[13px] font-black">{circuit?.one || "…"}</div><div className="text-[9px] text-emerald-100/50">Expected 0x00</div></div></div>
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-3"><div className="text-[9px] text-emerald-100/45">{circuit?.checkedAt ? "Last checked " + circuit.checkedAt : "Reading X Layer RPC…"}</div><button onClick={runCircuitCheck} disabled={circuitLoading} className="rounded-lg bg-[#c5f2d4] px-3 py-2 text-[10px] font-extrabold text-[#155a39] disabled:opacity-50">Recheck circuit</button></div>
+            <div className="mt-5 border-t border-white/10 pt-4 text-[9px] leading-4 text-emerald-100/50">SureTag reuses Cerebr's existing public circuit. We do not claim ownership of that processor or circuit. The circuit evaluates submitted bits; it does not verify physical product authenticity or off-chain evidence truth.</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="merchant" className="container-shell py-16">
+        <div className="mx-auto max-w-[620px] text-center"><div className="eyebrow">For sellers and service teams</div><h2 className="mt-3 text-[34px] font-black tracking-[-.05em] text-[#173327]">Give every sale a warranty trail.</h2><p className="mt-3 text-sm leading-6 text-[#77867d]">Create a customer-ready product record and make the warranty easy to find later.</p></div>
+        <div className="mx-auto mt-8 max-w-[760px] panel p-5 sm:p-7">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e8f5ec] text-[#187b4e]"><PackageCheck size={20}/></span><div><div className="font-extrabold text-[#244333]">Register a warranty</div><div className="text-[11px] text-[#87958c]">Seller creates the product record</div></div></div>
+            <span className={"rounded-full px-3 py-1 text-[9px] font-extrabold " + (registryConfigured ? "bg-[#e8f7ed] text-[#16774a]" : "bg-amber-50 text-amber-700")}>{registryConfigured ? "ON-CHAIN MODE" : "LOCAL DEMO MODE"}</span>
+          </div>
+          <form onSubmit={registerProduct} className="grid gap-4 sm:grid-cols-2">
+            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="product-name">PRODUCT NAME</label><input id="product-name" className="field" value={productName} onChange={e=>setProductName(e.target.value)} required minLength={2} maxLength={80}/></div>
+            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="brand">BRAND / MAKER</label><input id="brand" className="field" value={brand} onChange={e=>setBrand(e.target.value)} required minLength={2} maxLength={60}/></div>
+            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="owner">CUSTOMER WALLET ADDRESS</label><input id="owner" className="field mono text-[11px]" value={ownerValue} onChange={e=>setOwnerValue(e.target.value)} placeholder="0x…" required/></div>
+            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="purchase-date">PURCHASE DATE</label><input id="purchase-date" type="date" className="field" value={purchaseDate} onChange={e=>setPurchaseDate(e.target.value)} required/></div>
+            <div className="sm:col-span-2"><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="warranty-days">WARRANTY DURATION</label><select id="warranty-days" className="field" value={warrantyDays} onChange={e=>setWarrantyDays(e.target.value)}><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option></select></div>
+            <div className="sm:col-span-2 flex flex-col justify-between gap-3 rounded-xl bg-[#f6f9f6] p-4 sm:flex-row sm:items-center">
+              <div className="max-w-[430px] text-[10px] leading-5 text-[#7b8c81]">The seller wallet is taken from your connected wallet in on-chain mode. Product details stay offchain; only a cryptographic fingerprint is registered.</div>
+              <button type="submit" disabled={busy} className="btn-primary shrink-0 disabled:opacity-50">{busy ? "Registering…" : registryConfigured ? "Connect & register" : "Create demo record"} <ArrowRight size={14}/></button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section className="border-y border-[#e5ece7] bg-white py-14">
+        <div className="container-shell grid gap-5 md:grid-cols-3">
+          <div className="flex gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#edf6ef] text-[#238052]"><ShieldCheck size={18}/></span><div><div className="text-[12px] font-extrabold text-[#274535]">Clear records</div><p className="mt-1 text-[11px] leading-5 text-[#849189]">The seller, owner and warranty dates can be checked on X Layer once registered onchain.</p></div></div>
+          <div className="flex gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#edf6ef] text-[#238052]"><Fingerprint size={18}/></span><div><div className="text-[12px] font-extrabold text-[#274535]">Privacy-aware by design</div><p className="mt-1 text-[11px] leading-5 text-[#849189]">Personal details and raw claim files should stay offchain. Only hashes and decision records are public.</p></div></div>
+          <div className="flex gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#edf6ef] text-[#238052]"><Zap size={18}/></span><div><div className="text-[12px] font-extrabold text-[#274535]">Replayable logic</div><p className="mt-1 text-[11px] leading-5 text-[#849189]">The TapeOut circuit is deterministic. Anyone can repeat the same bit-level evaluation against X Layer.</p></div></div>
+        </div>
+      </section>
+
+      <footer className="container-shell flex flex-col justify-between gap-4 py-8 text-[10px] text-[#8a9990] sm:flex-row sm:items-center">
+        <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#126744] text-white"><ShieldCheck size={14}/></span><strong className="text-[13px] tracking-tight text-[#315040]">suretag.</strong><span>Warranty records you can verify.</span></div>
+        <div className="flex flex-wrap items-center gap-5"><a href="https://github.com/murisco/suretag" target="_blank" rel="noreferrer" className="hover:text-[#126744]">GitHub</a><a href="https://github.com/NetLayerLabs/Cerebr" target="_blank" rel="noreferrer" className="hover:text-[#126744]">TapeOut circuit source</a><span>Built on X Layer · 2026</span></div>
+      </footer>
+    </main>
+  );
+}
