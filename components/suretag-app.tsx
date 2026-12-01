@@ -522,7 +522,7 @@ export default function SureTagApp() {
             demo: false,
           } satisfies ProductRecord;
         }));
-        discovered.push(...batch.filter((item): item is ProductRecord => item !== null));
+        for (const item of batch) if (item) discovered.push(item);
       }
 
       setMyWarranties(current => {
