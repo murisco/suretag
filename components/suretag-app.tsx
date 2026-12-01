@@ -441,25 +441,25 @@ export default function SureTagApp() {
               <div className="mt-4 text-[10px] text-[#9aa69f]">Try the sample ID: <button className="font-bold text-[#267d54] underline" onClick={()=>{setLookupValue("STG-DEMO-001");setRecord(getDemoProducts()[0]);setNotice("Loaded the sample product. Demo data is not on-chain.");}}>STG-DEMO-001</button></div>
             </div>
 
-            <div className="panel min-h-[310px] p-5 sm:p-6">
+            <div className="panel min-h-[310px] min-w-0 max-w-full overflow-hidden p-5 sm:p-6">
               {record ? <>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div><div className="eyebrow">Warranty record</div><h3 className="mt-1 text-[21px] font-extrabold tracking-tight text-[#1c3729]">{record.name}</h3><div className="mt-1 text-[11px] text-[#809087]">{record.brand} · {record.serial}</div></div>
                   <span className={"rounded-full px-3 py-1.5 text-[10px] font-extrabold " + (isActive ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{isActive ? "● WARRANTY ACTIVE" : "● WARRANTY EXPIRED"}</span>
                 </div>
-                <div className="mt-6 grid grid-cols-2 gap-4">
+                <div className="mt-6 grid min-w-0 grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:gap-4">
                   <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Purchased</div><div className="mt-1 text-[13px] font-bold text-[#314b3b]">{dateLabel(record.purchasedAt)}</div></div>
                   <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Expires</div><div className="mt-1 text-[13px] font-bold text-[#314b3b]">{dateLabel(record.expiresAt)}</div></div>
                   <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Seller wallet</div><div className="mono mt-1 text-[11px] font-semibold text-[#314b3b]">{shortAddress(record.seller)}</div></div>
                   <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Owner wallet</div><div className="mono mt-1 text-[11px] font-semibold text-[#314b3b]">{shortAddress(record.owner)}</div></div>
                 </div>
-                <div className="mt-4 flex items-center justify-between border-t border-[#edf1ed] pt-4">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#edf1ed] pt-4">
                   <div className="text-[11px] text-[#85938a]">{isActive ? activeDays + " days remaining" : "Coverage period ended"}</div>
                   <span className={"rounded-md px-2 py-1 text-[9px] font-extrabold " + (record.demo ? "bg-amber-50 text-amber-700" : "bg-[#e9f7ed] text-[#16774a]")}>{record.demo ? "DEMO RECORD" : "X LAYER RECORD"}</span>
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[10px] text-[#a0aaa4]">Metadata fingerprint</span><span className="mono max-w-[65%] truncate text-[10px] text-[#75857b]">{record.metadataHash}</span></div>
+                <div className="mt-2 flex min-w-0 flex-wrap items-start justify-between gap-2"><span className="text-[10px] text-[#a0aaa4]">Metadata fingerprint</span><span className="mono min-w-0 max-w-full break-all text-[10px] text-[#75857b] sm:max-w-[65%] sm:truncate">{record.metadataHash}</span></div>
                 <div className="mt-5 border-t border-[#edf1ed] pt-5">
-                  <div className="mb-3 flex items-center justify-between"><div className="font-bold text-[#284536]">Submit a warranty claim</div><span className="text-[10px] text-[#87958d]">Claim text fingerprint only</span></div>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div className="font-bold text-[#284536]">Submit a warranty claim</div><span className="text-[10px] text-[#87958d]">Claim text fingerprint only</span></div>
                   <form onSubmit={submitClaim} className="flex flex-col gap-2 sm:flex-row">
                     <input className="field text-[12px]" value={claimNote} onChange={e=>setClaimNote(e.target.value)} aria-label="Describe the issue" placeholder="Describe the issue"/>
                     <button disabled={busy} type="submit" className="btn-primary shrink-0 disabled:opacity-60">{busy ? "Evaluating…" : "Evaluate claim"} <ArrowRight size={14}/></button>
