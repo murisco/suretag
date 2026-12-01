@@ -71,6 +71,10 @@ type ProductRecord = {
 };
 type CircuitCheck = { both: string; one: string; healthy: boolean; checkedAt: string };
 type ClaimResult = { approved: boolean; healthy: boolean; inputMask: number; output: string; txHash?: string; demo: boolean };
+type PendingComplaint = {
+  txHash: string; claimant: Address; productId: string; productHash: Hex;
+  productName: string; brand: string; complaint: string;
+};
 
 const dateLabel = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { year:"numeric", month:"short", day:"numeric" });
 const shortAddress = (value: string) => value && value.length > 14 ? value.slice(0, 7) + "…" + value.slice(-5) : value;
@@ -118,6 +122,8 @@ export default function SureTagApp() {
   const [warrantyDays, setWarrantyDays] = useState("365");
   const [claimNote, setClaimNote] = useState("Product stopped powering on during normal use.");
   const [claimResult, setClaimResult] = useState<ClaimResult | null>(null);
+  const [pendingComplaint, setPendingComplaint] = useState<PendingComplaint | null>(null);
+  const [claimDeliveryError, setClaimDeliveryError] = useState("");
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<"customer" | "merchant">("customer");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -243,6 +249,48 @@ export default function SureTagApp() {
     return { wallet, account: addresses[0] };
   }
 
+  async function deliverClaimToSeller(payload: PendingComplaint) {
+    const { wallet, account } = await getWalletClient();
+    if (account.toLowerCase() !== payload.claimant.toLowerCase()) {
+      throw new Error("Reconnect the customer wallet that submitted this claim to deliver the complaint.");
+    }
+    const challengeResponse = await fetch("/api/claims/challenge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address: account, action: "submit" }),
+    });
+    const challenge = await challengeResponse.json();
+    if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare complaint delivery.");
+    const signature = await wallet.signMessage({ account, message: challenge.message });
+    const saveResponse = await fetch("/api/claims/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        address: account, nonce: challenge.nonce, message: challenge.message, signature,
+        txHash: payload.txHash, productId: payload.productId, productHash: payload.productHash,
+        productName: payload.productName, brand: payload.brand, complaint: payload.complaint,
+      }),
+    });
+    const saved = await saveResponse.json();
+    if (!saveResponse.ok) throw new Error(saved.error || "Could not send the complaint to the seller.");
+    setPendingComplaint(null);
+    setClaimDeliveryError("");
+    setNotice(saved.message || "Complaint securely delivered to the seller inbox.");
+  }
+
+  async function retryComplaintDelivery() {
+    if (!pendingComplaint) return;
+    setBusy(true);
+    setClaimDeliveryError("");
+    try {
+      await deliverClaimToSeller(pendingComplaint);
+    } catch (e) {
+      setClaimDeliveryError(e instanceof Error ? e.message : "Complaint delivery failed. Please retry.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function storeProductMetadata(product: ProductRecord) {
     const saved = getDemoProducts().filter(p => p.serial !== "STG-DEMO-001" && p.serial !== product.serial);
     saved.push(product);
@@ -335,8 +383,9 @@ export default function SureTagApp() {
   }
 
   async function submitClaim(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setClaimError(""); setNotice(""); setBusy(true); setClaimResult(null);
+    event.preventDefault(); setError(""); setClaimError(""); setClaimDeliveryError(""); setNotice(""); setBusy(true); setClaimResult(null);
     if (!record) { setBusy(false); setClaimError("Look up a product before submitting a claim."); return; }
+    if (pendingComplaint) { setBusy(false); setClaimError("Please deliver the previous complaint to the seller before submitting another claim."); return; }
     try {
       const evidenceHash = keccak256(stringToHex(claimNote.trim()));
       if (claimNote.trim().length < 8) throw new Error("Add a short description of the issue first.");
@@ -366,13 +415,24 @@ export default function SureTagApp() {
         const inputMask = Number(values[4]);
         const circuitOutput = values[5] as string;
         const healthy = Boolean(values[6]);
+        const claimPayload: PendingComplaint = {
+          txHash: tx, claimant: account, productId: record.serial, productHash: record.hash,
+          productName: record.name, brand: record.brand, complaint: claimNote.trim(),
+        };
         setClaimResult({
           approved: Boolean(values[3]), healthy,
           inputMask: Number.isFinite(inputMask) ? inputMask : 0,
           output: typeof circuitOutput === "string" ? circuitOutput : "Unavailable",
           txHash: tx, demo: false
         });
-        setNotice("Claim decision read back from X Layer storage. Review the transaction receipt below.");
+        setPendingComplaint(claimPayload);
+        setNotice("Claim decision recorded on X Layer. Requesting secure delivery of your complaint to the seller…");
+        try {
+          await deliverClaimToSeller(claimPayload);
+        } catch (deliveryError) {
+          setClaimDeliveryError(deliveryError instanceof Error ? deliveryError.message : "The claim is on-chain, but complaint delivery failed. Please retry.");
+          setNotice("Your claim is recorded on X Layer, but the seller has not received the complaint text yet.");
+        }
       } else {
         const active = Math.floor(Date.now()/1000) <= record.expiresAt;
         const inputMask = (record.exists ? 1 : 0) | (active ? 2 : 0);
@@ -425,6 +485,7 @@ export default function SureTagApp() {
           <a href="#lookup" className="hover:text-[#126744]">Check a warranty</a>
           <a href="#tapeout" className="hover:text-[#126744]">TapeOut layer</a>
           <a href="#merchant" className="hover:text-[#126744]">For merchants</a>
+          <a href="/seller" className="hover:text-[#126744]">Seller claims</a>
         </nav>
         <div className="hidden sm:block">
           <button onClick={connectWallet} className="btn-secondary text-[12px]">
@@ -435,7 +496,7 @@ export default function SureTagApp() {
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
+      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/seller" onClick={()=>setMenuOpen(false)}>Seller claims</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
 
       <section className="container-shell grid items-center gap-12 pb-16 pt-10 md:grid-cols-[1.05fr_.95fr] md:pb-24 md:pt-16">
         <div>
@@ -540,6 +601,7 @@ export default function SureTagApp() {
                     <button disabled={busy} type="submit" className="btn-primary shrink-0 disabled:opacity-60">{busy ? "Evaluating…" : "Evaluate claim"} <ArrowRight size={14}/></button>
                   </form>
                   {claimError && <div ref={claimErrorRef} tabIndex={-1} role="alert" aria-live="assertive" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700 shadow-sm">{claimError}</div>}
+                  {pendingComplaint && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4"><div className="text-sm font-bold text-amber-900">Claim is on-chain, complaint delivery is pending</div><p className="mt-1 text-xs leading-5 text-amber-800">The seller cannot read the complaint until it is securely delivered. Retry does not create another blockchain transaction.</p>{claimDeliveryError && <p className="mt-2 text-xs text-red-700">{claimDeliveryError}</p>}<button type="button" onClick={retryComplaintDelivery} disabled={busy} className="btn-secondary mt-3 text-xs disabled:opacity-50"><ArrowRight size={13}/>{busy ? "Sending…" : "Retry complaint delivery"}</button></div>}
                   {claimResult && <div className="mt-4 rounded-xl border border-[#e3ebe5] bg-[#f8fbf8] p-4">
                     <div className="flex items-center gap-2">
                       {claimResult.approved ? <CheckCircle2 size={18} className="text-[#18814f]"/> : <CircleHelp size={18} className="text-[#a46b37]"/>}
