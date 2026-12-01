@@ -283,7 +283,7 @@ export default function SellerDashboard() {
           const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
           if (!exists || seller.toLowerCase() !== address.toLowerCase()) return null;
           let decoded = "";
-          try { decoded = hexToString(hash).replace(/\\0+$/g, "").trim(); } catch { /* Legacy IDs are hashes, not text. */ }
+          try { decoded = hexToString(hash).replaceAll(String.fromCharCode(0), "").trim(); } catch { /* Legacy IDs are hashes, not text. */ }
           const readableId = /^STG-[A-Z0-9-]{4,40}$/.test(decoded);
           const serial = readableId ? decoded : hash;
           const saved = metadataByHash.get(hash.toLowerCase());
@@ -493,7 +493,6 @@ export default function SellerDashboard() {
             </>}
           </section>
         </div>
-        </div>}
 
         {activeSection === "claims" && <div className="mt-5 flex items-start gap-2 rounded-xl border border-[#e3ebe5] bg-white px-4 py-3 text-[11px] leading-5 text-[#819087]"><LockKeyhole size={15} className="mt-0.5 shrink-0 text-[#278257]"/> Complaint text is encrypted in storage. Only the seller wallet recorded on the warranty can open this inbox. The blockchain keeps the complaint fingerprint and eligibility decision, not the complaint text.</div>}
       </div>
