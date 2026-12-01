@@ -493,6 +493,7 @@ export default function SellerDashboard() {
             </>}
           </section>
         </div>
+        }
 
         {activeSection === "claims" && <div className="mt-5 flex items-start gap-2 rounded-xl border border-[#e3ebe5] bg-white px-4 py-3 text-[11px] leading-5 text-[#819087]"><LockKeyhole size={15} className="mt-0.5 shrink-0 text-[#278257]"/> Complaint text is encrypted in storage. Only the seller wallet recorded on the warranty can open this inbox. The blockchain keeps the complaint fingerprint and eligibility decision, not the complaint text.</div>}
       </div>
