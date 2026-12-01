@@ -125,6 +125,42 @@ export default function SureTagApp() {
     loadDemoSample();
     const productFromLink = new URLSearchParams(window.location.search).get("product");
     if (productFromLink) setLookupValue(productFromLink.toUpperCase());
+
+    // Restore an already-authorized wallet session on mobile and desktop browsers.
+    let active = true;
+    const provider = window.ethereum as any;
+    const syncWallet = async () => {
+      if (!provider) return;
+      try {
+        const [accounts, chainHex] = await Promise.all([
+          provider.request({ method: "eth_accounts" }),
+          provider.request({ method: "eth_chainId" })
+        ]);
+        if (!active) return;
+        const accountList = Array.isArray(accounts) ? accounts as string[] : [];
+        setWalletAddress((accountList[0] as Address) || null);
+        setWalletChain(typeof chainHex === "string" ? Number.parseInt(chainHex, 16) : null);
+      } catch {
+        if (active) {
+          setWalletAddress(null);
+          setWalletChain(null);
+        }
+      }
+    };
+    void syncWallet();
+    const onAccountsChanged = (accounts: string[]) => {
+      setWalletAddress((accounts?.[0] as Address) || null);
+    };
+    const onChainChanged = (chainHex: string) => {
+      setWalletChain(Number.parseInt(chainHex, 16));
+    };
+    provider?.on?.("accountsChanged", onAccountsChanged);
+    provider?.on?.("chainChanged", onChainChanged);
+    return () => {
+      active = false;
+      provider?.removeListener?.("accountsChanged", onAccountsChanged);
+      provider?.removeListener?.("chainChanged", onChainChanged);
+    };
   }, []);
 
   useEffect(() => {
@@ -384,7 +420,7 @@ export default function SureTagApp() {
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><button onClick={connectWallet} className="btn-secondary">Connect wallet</button></div></div>}
+      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
 
       <section className="container-shell grid items-center gap-12 pb-16 pt-10 md:grid-cols-[1.05fr_.95fr] md:pb-24 md:pt-16">
         <div>
