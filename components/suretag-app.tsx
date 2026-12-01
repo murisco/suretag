@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createPublicClient, createWalletClient, custom, defineChain, http,
-  isAddress, keccak256, stringToHex, toHex, type Address, type Hex
+  hexToString, isAddress, keccak256, stringToHex, toHex, type Address, type Hex
 } from "viem";
 import {
   ArrowDownRight, ArrowRight, BadgeCheck, Box, Check, CheckCircle2,
@@ -67,6 +67,23 @@ const REGISTRY_ABI = [
     inputs: [{name:"productId",type:"bytes32",indexed:true},{name:"claimant",type:"address",indexed:true},{name:"evidenceHash",type:"bytes32",indexed:false},{name:"approved",type:"bool",indexed:false},{name:"inputMask",type:"uint8",indexed:false},{name:"circuitOutput",type:"bytes",indexed:false},{name:"circuitHealthy",type:"bool",indexed:false},{name:"submittedAt",type:"uint64",indexed:false}] }
 ] as const;
 
+const WARRANTY_REGISTERED_EVENT = {
+  type: "event",
+  name: "WarrantyRegistered",
+  anonymous: false,
+  inputs: [
+    { name: "productId", type: "bytes32", indexed: true },
+    { name: "seller", type: "address", indexed: true },
+    { name: "owner", type: "address", indexed: true },
+    { name: "purchasedAt", type: "uint64", indexed: false },
+    { name: "expiresAt", type: "uint64", indexed: false },
+    { name: "metadataHash", type: "bytes32", indexed: false },
+  ],
+} as const;
+
+const WARRANTY_SEARCH_WINDOW = 500_000n;
+const WARRANTY_LOG_CHUNK = 10_000n;
+
 const publicClient = createPublicClient({ chain: X_LAYER, transport: http() });
 
 type ProductRecord = {
@@ -83,6 +100,11 @@ type PendingComplaint = {
 const dateLabel = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { year:"numeric", month:"short", day:"numeric" });
 const shortAddress = (value: string) => value && value.length > 14 ? value.slice(0, 7) + "…" + value.slice(-5) : value;
 const productHash = (serial: string) => keccak256(stringToHex(serial.trim().toUpperCase()));
+const encodeProductId = (serial: string): Hex => stringToHex(serial.trim().toUpperCase(), { size: 32 }) as Hex;
+const decodeProductId = (hash: Hex) => {
+  try { return hexToString(hash).replace(/\0+$/g, "").trim(); }
+  catch { return ""; }
+};
 const daysLeft = (expiresAt: number) => Math.ceil((expiresAt * 1000 - Date.now()) / 86400000);
 
 function getDemoProducts(): ProductRecord[] {
@@ -131,6 +153,11 @@ export default function SureTagApp() {
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<"customer" | "merchant">("customer");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [myWarranties, setMyWarranties] = useState<ProductRecord[]>([]);
+  const [warrantySearchBusy, setWarrantySearchBusy] = useState(false);
+  const [warrantySearchMessage, setWarrantySearchMessage] = useState("");
+  const [warrantySearchError, setWarrantySearchError] = useState("");
+  const [olderWarrantyCursor, setOlderWarrantyCursor] = useState<bigint | null>(null);
 
   useEffect(() => {
     // Always start at the top after a reload, including when a section hash was left in the URL.
@@ -180,6 +207,13 @@ export default function SureTagApp() {
       provider?.removeListener?.("chainChanged", onChainChanged);
     };
   }, []);
+
+  useEffect(() => {
+    setMyWarranties([]);
+    setOlderWarrantyCursor(null);
+    setWarrantySearchMessage("");
+    setWarrantySearchError("");
+  }, [walletAddress]);
 
   useEffect(() => {
     if (!lookupFeedback) return;
@@ -317,7 +351,7 @@ export default function SureTagApp() {
       const expiry = bought + Number(warrantyDays) * 86400;
       if (!Number.isFinite(bought) || bought <= 0 || expiry <= bought) throw new Error("Check the purchase date and warranty duration.");
       const serial = "STG-" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
-      const hash = productHash(serial);
+      const hash = encodeProductId(serial);
       const metadataHash = keccak256(stringToHex(JSON.stringify({ name: productName.trim(), brand: brand.trim(), serial })));
       const product: ProductRecord = {
         serial, hash, name: productName.trim(), brand: brand.trim(),
@@ -359,17 +393,29 @@ export default function SureTagApp() {
     if (!serial) { setLookupFeedback({ message: "Enter a SureTag product ID.", success: false }); return; }
     setBusy(true);
     try {
-      const hash = productHash(serial);
       if (registryConfigured) {
-        const raw: any = await publicClient.readContract({
-          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "getWarranty", args: [hash]
-        });
-        const w = raw as any;
-        if (!w.exists) throw new Error("No on-chain warranty record was found for that ID.");
+        // New registrations store the readable SureTag ID directly in bytes32.
+        // The second candidate preserves compatibility with older keccak-hashed IDs.
+        const candidateHashes: Hex[] = /^0x[0-9a-fA-F]{64}$/.test(serial)
+          ? [serial as Hex]
+          : [encodeProductId(serial), productHash(serial)];
+        let w: any = null;
+        let resolvedHash: Hex | null = null;
+        for (const candidateHash of candidateHashes) {
+          const candidate: any = await publicClient.readContract({
+            address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "getWarranty", args: [candidateHash]
+          });
+          if (candidate.exists) {
+            w = candidate;
+            resolvedHash = candidateHash;
+            break;
+          }
+        }
+        if (!w || !resolvedHash) throw new Error("No on-chain warranty record was found for that ID or reference.");
         const localMeta = localStorage.getItem("suretag-meta-" + serial);
         const meta = localMeta ? JSON.parse(localMeta) : {};
         setRecord({
-          serial, hash, name: meta.name || "Registered product", brand: meta.brand || "Product metadata hidden",
+          serial, hash: resolvedHash, name: meta.name || "Registered product", brand: meta.brand || "Product metadata hidden",
           seller: w.seller, owner: w.owner, purchasedAt: Number(w.purchasedAt),
           expiresAt: Number(w.expiresAt), metadataHash: w.metadataHash, exists: true, demo: false
         });
@@ -389,6 +435,115 @@ export default function SureTagApp() {
       setRecord(null);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function discoverMyWarranties(older = false) {
+    setWarrantySearchError("");
+    setWarrantySearchMessage("");
+    if (!registryConfigured) {
+      setWarrantySearchError("My Warranties requires the live X Layer registry. Demo records are local to this browser.");
+      return;
+    }
+    if (!walletAddress || walletChain !== 196) {
+      await connectWallet();
+      setWarrantySearchMessage("Connect the customer wallet on X Layer, then tap Find My Warranties again.");
+      return;
+    }
+
+    setWarrantySearchBusy(true);
+    try {
+      const latest = older ? null : await publicClient.getBlockNumber();
+      const toBlock = older ? olderWarrantyCursor : latest;
+      if (toBlock === null) throw new Error("There are no older blocks left to search.");
+      const fromBlock = toBlock > WARRANTY_SEARCH_WINDOW
+        ? toBlock - WARRANTY_SEARCH_WINDOW + 1n
+        : 0n;
+      const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
+      for (let start = fromBlock; start <= toBlock; start += WARRANTY_LOG_CHUNK) {
+        const end = start + WARRANTY_LOG_CHUNK - 1n > toBlock
+          ? toBlock
+          : start + WARRANTY_LOG_CHUNK - 1n;
+        ranges.push({ fromBlock: start, toBlock: end });
+      }
+
+      const logs: any[] = [];
+      // Keep requests bounded to avoid overwhelming the public X Layer RPC.
+      for (let i = 0; i < ranges.length; i += 5) {
+        const batch = await Promise.all(ranges.slice(i, i + 5).map(range =>
+          publicClient.getLogs({
+            address: REGISTRY_ADDRESS!,
+            event: WARRANTY_REGISTERED_EVENT,
+            args: { owner: walletAddress },
+            fromBlock: range.fromBlock,
+            toBlock: range.toBlock,
+          })
+        ));
+        logs.push(...batch.flat());
+      }
+
+      const hashes = Array.from(new Set(
+        logs.map(log => String(log.args.productId).toLowerCase())
+      )) as Hex[];
+
+      const discovered: ProductRecord[] = [];
+      for (let i = 0; i < hashes.length; i += 5) {
+        const batch = await Promise.all(hashes.slice(i, i + 5).map(async hash => {
+          const warranty: any = await publicClient.readContract({
+            address: REGISTRY_ADDRESS!,
+            abi: REGISTRY_ABI,
+            functionName: "getWarranty",
+            args: [hash],
+          });
+          const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
+          const owner = String(Array.isArray(warranty) ? warranty[1] : warranty.owner || "");
+          if (!exists || owner.toLowerCase() !== walletAddress.toLowerCase()) return null;
+
+          const decoded = decodeProductId(hash);
+          const readableId = /^STG-[A-Z0-9-]{4,40}$/.test(decoded);
+          const serial = readableId ? decoded : hash;
+          let meta: { name?: string; brand?: string } = {};
+          if (readableId) {
+            try {
+              const saved = localStorage.getItem("suretag-meta-" + serial);
+              if (saved) meta = JSON.parse(saved);
+            } catch { /* Metadata is optional and remains offchain. */ }
+          }
+          return {
+            serial,
+            hash,
+            name: meta.name || "Registered product",
+            brand: meta.brand || (readableId ? "Product metadata hidden" : "Legacy on-chain reference"),
+            seller: String(Array.isArray(warranty) ? warranty[0] : warranty.seller),
+            owner,
+            purchasedAt: Number(Array.isArray(warranty) ? warranty[2] : warranty.purchasedAt),
+            expiresAt: Number(Array.isArray(warranty) ? warranty[3] : warranty.expiresAt),
+            metadataHash: (Array.isArray(warranty) ? warranty[4] : warranty.metadataHash) as Hex,
+            exists: true,
+            demo: false,
+          } satisfies ProductRecord;
+        }));
+        discovered.push(...batch.filter((item): item is ProductRecord => item !== null));
+      }
+
+      setMyWarranties(current => {
+        const merged = new Map<string, ProductRecord>();
+        if (older) current.forEach(item => merged.set(item.hash.toLowerCase(), item));
+        discovered.forEach(item => merged.set(item.hash.toLowerCase(), item));
+        return Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
+      });
+      setOlderWarrantyCursor(fromBlock > 0n ? fromBlock - 1n : null);
+      setWarrantySearchMessage(
+        discovered.length
+          ? `Found ${discovered.length} warranty record${discovered.length === 1 ? "" : "s"} in this X Layer block range.`
+          : "No matching warranties were found in this range. Search older records or check that this is the wallet used at purchase."
+      );
+    } catch (e) {
+      setWarrantySearchError(e instanceof Error
+        ? e.message + " You can retry or use the product ID lookup."
+        : "Could not scan X Layer warranty events. Please retry or use the product ID lookup.");
+    } finally {
+      setWarrantySearchBusy(false);
     }
   }
 
@@ -582,6 +737,45 @@ export default function SureTagApp() {
                 <input id="lookup-id" className="field mono text-[13px]" value={lookupValue} onChange={e=>setLookupValue(e.target.value)} placeholder="STG-XXXXXXXXXX"/>
                 <button type="submit" disabled={busy} className="btn-primary mt-3 w-full disabled:opacity-60">{busy ? "Checking…" : "Check warranty"} <ArrowRight size={15}/></button>
               </form>
+              <div className="mt-5 rounded-xl border border-[#dce8df] bg-[#f7fbf8] p-4">
+                <div className="flex items-center gap-2">
+                  <Wallet size={16} className="text-[#238052}"/>
+                  <div className="font-extrabold text-[13px] text-[#244333]">Lost your product ID?</div>
+                </div>
+                <p className="mt-2 text-[11px] leading-5 text-[#7b8a81]">
+                  Connect the wallet used as the registered product owner. SureTag will search its on-chain warranty records. This is read-only and does not require a transaction.
+                </p>
+                <button type="button" onClick={() => void discoverMyWarranties(false)} disabled={warrantySearchBusy} className="btn-secondary mt-3 w-full text-[12px] disabled:opacity-60">
+                  {warrantySearchBusy ? "Searching X Layer…" : "Find My Warranties"} <ArrowRight size={14}/>
+                </button>
+                {warrantySearchMessage && <div role="status" className="mt-3 rounded-lg bg-white px-3 py-2 text-[10px] leading-5 text-[#517260]">{warrantySearchMessage}</div>}
+                {warrantySearchError && <div role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-[10px] leading-5 text-red-700">{warrantySearchError}</div>}
+                {myWarranties.length > 0 && <div className="mt-3 space-y-2">
+                  <div className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#819188]">Your warranties · {myWarranties.length}</div>
+                  {myWarranties.map(item => {
+                    const active = item.expiresAt >= Math.floor(Date.now() / 1000);
+                    const legacy = item.serial.startsWith("0x");
+                    return <div key={item.hash} className="rounded-xl border border-[#e5ece7] bg-white p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[12px] font-extrabold text-[#294535]">{item.name}</div>
+                          <div className="mono mt-1 break-all text-[10px] text-[#7b8a81]">{item.serial}</div>
+                          {legacy && <div className="mt-1 text-[9px] text-[#9a7a4d]">Older record · original product ID was not stored in a recoverable format</div>}
+                        </div>
+                        <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-extrabold ${active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]"}`}>{active ? "ACTIVE" : "EXPIRED"}</span>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
+                        <div><div className="text-[#9aa69f]">Purchased</div><div className="mt-0.5 font-bold text-[#3c5948]">{dateLabel(item.purchasedAt)}</div></div>
+                        <div><div className="text-[#9aa69f]">Expires</div><div className="mt-0.5 font-bold text-[#3c5948]">{dateLabel(item.expiresAt)}</div></div>
+                      </div>
+                      <button type="button" onClick={() => { setRecord(item); setLookupValue(item.serial); setClaimResult(null); setNotice("Warranty verified from your connected owner wallet."); }} className="btn-secondary mt-3 w-full text-[10px]">View warranty <ArrowRight size={12}/></button>
+                    </div>;
+                  })}
+                </div>}
+                {olderWarrantyCursor !== null && <button type="button" onClick={() => void discoverMyWarranties(true)} disabled={warrantySearchBusy} className="mt-3 w-full rounded-lg border border-[#dce8df] px-3 py-2 text-[10px] font-bold text-[#42634f] disabled:opacity-50">
+                  Search older registrations
+                </button>}
+              </div>
               {lookupFeedback && <div ref={lookupFeedbackRef} tabIndex={-1} role={lookupFeedback.success ? "status" : "alert"} aria-live="polite" className={"mt-3 rounded-xl border px-4 py-3 text-sm font-semibold " + (lookupFeedback.success ? "border-[#d5eadc] bg-[#f0faf3] text-[#226746]" : "border-red-200 bg-red-50 text-red-700")}>{lookupFeedback.message}</div>}
               <div className="mt-5 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[11px] leading-5 text-[#7a8981]"><QrCode size={15} className="mt-0.5 shrink-0 text-[#31805b]"/> QR code support can point directly to this product lookup. You can also copy a product ID from its warranty card.</div>
               <div className="mt-4 text-[10px] text-[#9aa69f]">Try the sample ID: <button className="font-bold text-[#267d54] underline" onClick={()=>{setLookupValue("STG-DEMO-001");setRecord(getDemoProducts()[0]);setNotice("Loaded the sample product. Demo data is not on-chain.");}}>STG-DEMO-001</button></div>
