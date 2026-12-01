@@ -21,7 +21,9 @@ export async function POST(request: NextRequest) {
     const signature = typeof body.signature === "string" ? body.signature : "";
 
     if (!isAddress(address)) return Response.json({ error: "A valid claimant wallet is required." }, { status: 400 });
-    if (!/^STG-[A-Z0-9-]{4,40}$/.test(productId)) return Response.json({ error: "Invalid SureTag product ID." }, { status: 400 });
+    const readableProductId = /^STG-[A-Z0-9-]{4,40}$/.test(productId);
+    const recoveredOnchainReference = /^0x[0-9a-fA-F]{64}$/.test(productId);
+    if (!readableProductId && !recoveredOnchainReference) return Response.json({ error: "Invalid SureTag product ID or recovered on-chain reference." }, { status: 400 });
     if (!/^0x[0-9a-fA-F]{64}$/.test(productHash) || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
       return Response.json({ error: "A valid product hash and transaction hash are required." }, { status: 400 });
     }
