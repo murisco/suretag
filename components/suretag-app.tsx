@@ -163,9 +163,15 @@ export default function SureTagApp() {
     if (!window.ethereum) throw new Error("No EVM wallet detected.");
     const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum as any) });
     const addresses = await wallet.requestAddresses();
-    const chainId = await wallet.getChainId();
+    let chainId = await wallet.getChainId();
+    if (chainId !== 196) {
+      await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
+      chainId = await wallet.getChainId();
+    }
     if (chainId !== 196) throw new Error("Switch your wallet to X Layer mainnet (chain ID 196) first.");
     if (!addresses[0]) throw new Error("No wallet account is connected.");
+    setWalletAddress(addresses[0]);
+    setWalletChain(chainId);
     return { wallet, account: addresses[0] };
   }
 
