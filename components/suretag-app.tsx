@@ -113,6 +113,8 @@ export default function SureTagApp() {
   useEffect(() => {
     runCircuitCheck();
     loadDemoSample();
+    const productFromLink = new URLSearchParams(window.location.search).get("product");
+    if (productFromLink) setLookupValue(productFromLink.toUpperCase());
   }, []);
 
   function loadDemoSample() {
