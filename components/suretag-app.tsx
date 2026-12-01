@@ -134,6 +134,7 @@ export default function SureTagApp() {
   const [circuit, setCircuit] = useState<CircuitCheck | null>(null);
   const [circuitLoading, setCircuitLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  const [registrationSuccess, setRegistrationSuccess] = useState("");
   const [error, setError] = useState("");
   const [claimError, setClaimError] = useState("");
   const claimErrorRef = useRef<HTMLDivElement | null>(null);
@@ -343,7 +344,7 @@ export default function SureTagApp() {
   }
 
   async function registerProduct(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setNotice(""); setBusy(true); setClaimResult(null);
+    event.preventDefault(); setError(""); setNotice(""); setRegistrationSuccess(""); setBusy(true); setClaimResult(null);
     try {
       const owner = ownerValue.trim();
       if (!isAddress(owner)) throw new Error("Enter a valid X Layer wallet address for the product owner.");
@@ -379,6 +380,7 @@ export default function SureTagApp() {
       }
       setRecord(product);
       setLookupValue(serial);
+      setRegistrationSuccess((registryConfigured ? "Warranty registered successfully on X Layer." : "Demo record created successfully.") + " Product ID: " + serial);
       setActiveTab("customer");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not register this product.");
@@ -895,6 +897,12 @@ export default function SureTagApp() {
           <div className="flex gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#edf6ef] text-[#238052]"><Zap size={18}/></span><div><div className="text-[12px] font-extrabold text-[#274535]">Replayable logic</div><p className="mt-1 text-[11px] leading-5 text-[#849189]">The TapeOut circuit is deterministic. Anyone can repeat the same bit-level evaluation against X Layer.</p></div></div>
         </div>
       </section>
+
+      {registrationSuccess && <div role="status" aria-live="polite" className="fixed inset-x-4 bottom-4 z-[100] mx-auto flex max-w-[560px] items-start gap-3 rounded-2xl border border-[#cfe6d7] bg-white p-4 text-[#1d6745] shadow-[0_12px_40px_rgba(17,54,34,0.22)] sm:bottom-6">
+        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e8f7ed]"><CheckCircle2 size={19}/></span>
+        <div className="min-w-0 flex-1"><div className="text-sm font-extrabold">Registration complete</div><p className="mt-1 break-words text-xs leading-5 text-[#527260]">{registrationSuccess}</p></div>
+        <button type="button" onClick={() => setRegistrationSuccess("")} aria-label="Dismiss success message" className="rounded-lg p-1 text-[#789184] hover:bg-[#f2f7f3]"><X size={18}/></button>
+      </div>}
 
       <footer className="container-shell flex flex-col justify-between gap-4 py-8 text-[10px] text-[#8a9990] sm:flex-row sm:items-center">
         <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#126744] text-white"><ShieldCheck size={14}/></span><strong className="text-[13px] tracking-tight text-[#315040]">suretag.</strong><span>Warranty records you can verify.</span></div>
