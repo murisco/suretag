@@ -6,7 +6,7 @@ SureTag helps merchants register products and helps customers check warranty cov
 
 ## Status
 
-- Web app: MVP in active hackathon development.
+- Web app: deployed preview at https://suretag-production.up.railway.app; current mode is clearly labelled Demo Mode.
 - TapeOut: read-only use of Cerebr's public AND Neuron circuit #1 on X Layer mainnet.
 - SureTag registry: source included; not yet deployed. Do not treat local demo records as on-chain.
 - Demo mode: enabled when `NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS` is unset.
