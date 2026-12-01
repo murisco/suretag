@@ -134,7 +134,6 @@ export default function SureTagApp() {
 
   useEffect(() => {
     // Avoid iOS/embedded-wallet browsers restoring the previous scroll position on reload.
-    const previousRestoration = window.history.scrollRestoration;
     window.history.scrollRestoration = "manual";
     if (!window.location.hash) {
       window.scrollTo({ top: 0, left: 0, behavior: "instant" });
