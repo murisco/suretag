@@ -23,3 +23,42 @@ button, input, select { font: inherit; }
 .btn-secondary { display:inline-flex; align-items:center; justify-content:center; gap:8px; border-radius:12px; background:#eef5f0; color:#1b6546; font-weight:700; padding:12px 17px; transition:.18s ease; }
 .btn-secondary:hover { background:#e1eee6; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; overflow-wrap:anywhere; }
+
+
+/* Keep the app inside narrow mobile viewports and prevent grid min-content overflow. */
+html, body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+main {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.container-shell,
+.container-shell > *,
+.container-shell .panel {
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .container-shell {
+    width: calc(100% - 28px);
+    max-width: 100%;
+  }
+  .container-shell .panel,
+  .container-shell section,
+  .container-shell form,
+  .container-shell .grid,
+  .container-shell .flex {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .mono {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  input, select, button {
+    max-width: 100%;
+  }
+}
