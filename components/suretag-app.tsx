@@ -144,7 +144,7 @@ export default function SureTagApp() {
       return;
     }
     try {
-      const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum) });
+      const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum as any) });
       const addresses = await wallet.requestAddresses();
       let chainId = await wallet.getChainId();
       if (chainId !== 196) {
@@ -161,7 +161,7 @@ export default function SureTagApp() {
 
   async function getWalletClient() {
     if (!window.ethereum) throw new Error("No EVM wallet detected.");
-    const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum) });
+    const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum as any) });
     const addresses = await wallet.requestAddresses();
     const chainId = await wallet.getChainId();
     if (chainId !== 196) throw new Error("Switch your wallet to X Layer mainnet (chain ID 196) first.");
@@ -302,7 +302,7 @@ export default function SureTagApp() {
   }
 
   const activeDays = record ? daysLeft(record.expiresAt) : 0;
-  const isActive = record ? activeDays >= 0 : false;
+  const isActive = record ? Math.floor(Date.now() / 1000) <= record.expiresAt : false;
   const productLabel = record?.name || "No product selected";
 
   return (
@@ -440,7 +440,7 @@ export default function SureTagApp() {
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-2"><span className="text-[10px] text-[#a0aaa4]">Metadata fingerprint</span><span className="mono max-w-[65%] truncate text-[10px] text-[#75857b]">{record.metadataHash}</span></div>
                 <div className="mt-5 border-t border-[#edf1ed] pt-5">
-                  <div className="mb-3 flex items-center justify-between"><div className="font-bold text-[#284536]">Submit a warranty claim</div><span className="text-[10px] text-[#87958d]">Evidence fingerprint only</span></div>
+                  <div className="mb-3 flex items-center justify-between"><div className="font-bold text-[#284536]">Submit a warranty claim</div><span className="text-[10px] text-[#87958d]">Claim text fingerprint only</span></div>
                   <form onSubmit={submitClaim} className="flex flex-col gap-2 sm:flex-row">
                     <input className="field text-[12px]" value={claimNote} onChange={e=>setClaimNote(e.target.value)} aria-label="Describe the issue" placeholder="Describe the issue"/>
                     <button disabled={busy} type="submit" className="btn-primary shrink-0 disabled:opacity-60">{busy ? "Evaluating…" : "Evaluate claim"} <ArrowRight size={14}/></button>
