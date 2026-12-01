@@ -109,6 +109,8 @@ export default function SureTagApp() {
   const claimErrorRef = useRef<HTMLDivElement | null>(null);
   const [record, setRecord] = useState<ProductRecord | null>(null);
   const [lookupValue, setLookupValue] = useState("STG-DEMO-001");
+  const [lookupFeedback, setLookupFeedback] = useState<{ message: string; success: boolean } | null>(null);
+  const lookupFeedbackRef = useRef<HTMLDivElement | null>(null);
   const [productName, setProductName] = useState("Studio Headphones");
   const [brand, setBrand] = useState("Northstar Audio");
   const [ownerValue, setOwnerValue] = useState("");
@@ -162,6 +164,15 @@ export default function SureTagApp() {
       provider?.removeListener?.("chainChanged", onChainChanged);
     };
   }, []);
+
+  useEffect(() => {
+    if (!lookupFeedback) return;
+    const frame = window.requestAnimationFrame(() => {
+      lookupFeedbackRef.current?.focus({ preventScroll: true });
+      lookupFeedbackRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [lookupFeedback]);
 
   useEffect(() => {
     if (!claimError) return;
@@ -285,9 +296,9 @@ export default function SureTagApp() {
   }
 
   async function lookupProduct(event?: React.FormEvent<HTMLFormElement>) {
-    event?.preventDefault(); setError(""); setNotice(""); setClaimResult(null);
+    event?.preventDefault(); setError(""); setNotice(""); setLookupFeedback(null); setClaimResult(null);
     const serial = lookupValue.trim().toUpperCase();
-    if (!serial) { setError("Enter a SureTag product ID."); return; }
+    if (!serial) { setLookupFeedback({ message: "Enter a SureTag product ID.", success: false }); return; }
     setBusy(true);
     try {
       const hash = productHash(serial);
@@ -305,14 +316,18 @@ export default function SureTagApp() {
           expiresAt: Number(w.expiresAt), metadataHash: w.metadataHash, exists: true, demo: false
         });
         setNotice("Warranty record loaded from X Layer.");
+        setLookupFeedback({ message: "Warranty found on X Layer. Product record loaded below.", success: true });
       } else {
         const found = getDemoProducts().find(p => p.serial.toUpperCase() === serial);
         if (!found) throw new Error("No local demo record found. Try STG-DEMO-001 or register a demo product.");
         setRecord(found);
         setNotice("Loaded a local demo record. This is not stored on X Layer.");
+        setLookupFeedback({ message: "Sample warranty found. This is demo data, not an on-chain record.", success: true });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not look up this product.");
+      const message = e instanceof Error ? e.message : "Could not look up this product.";
+      setError(message);
+      setLookupFeedback({ message, success: false });
       setRecord(null);
     } finally {
       setBusy(false);
@@ -496,6 +511,7 @@ export default function SureTagApp() {
                 <input id="lookup-id" className="field mono text-[13px]" value={lookupValue} onChange={e=>setLookupValue(e.target.value)} placeholder="STG-XXXXXXXXXX"/>
                 <button type="submit" disabled={busy} className="btn-primary mt-3 w-full disabled:opacity-60">{busy ? "Checking…" : "Check warranty"} <ArrowRight size={15}/></button>
               </form>
+              {lookupFeedback && <div ref={lookupFeedbackRef} tabIndex={-1} role={lookupFeedback.success ? "status" : "alert"} aria-live="polite" className={"mt-3 rounded-xl border px-4 py-3 text-sm font-semibold " + (lookupFeedback.success ? "border-[#d5eadc] bg-[#f0faf3] text-[#226746]" : "border-red-200 bg-red-50 text-red-700")}>{lookupFeedback.message}</div>}
               <div className="mt-5 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[11px] leading-5 text-[#7a8981]"><QrCode size={15} className="mt-0.5 shrink-0 text-[#31805b]"/> QR code support can point directly to this product lookup. You can also copy a product ID from its warranty card.</div>
               <div className="mt-4 text-[10px] text-[#9aa69f]">Try the sample ID: <button className="font-bold text-[#267d54] underline" onClick={()=>{setLookupValue("STG-DEMO-001");setRecord(getDemoProducts()[0]);setNotice("Loaded the sample product. Demo data is not on-chain.");}}>STG-DEMO-001</button></div>
             </div>
