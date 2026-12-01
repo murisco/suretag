@@ -373,7 +373,33 @@ export default function SureTagApp() {
         product.seller = account;
         product.demo = false;
         storeProductMetadata(product);
-        setNotice("Warranty registered on X Layer. Transaction: " + tx);
+        let metadataMessage = "Warranty registered on X Layer.";
+        try {
+          const challengeResponse = await fetch("/api/claims/challenge", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ address: account, action: "seller-product-register" }),
+          });
+          const challenge = await challengeResponse.json();
+          if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare product metadata storage.");
+          const signature = await wallet.signMessage({ account, message: challenge.message });
+          const metadataResponse = await fetch("/api/products/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              address: account, nonce: challenge.nonce, message: challenge.message, signature,
+              txHash: tx, productId: serial, productHash: hash, productName: product.name,
+              brand: product.brand, owner, purchasedAt: bought, expiresAt: expiry, metadataHash,
+            }),
+          });
+          const metadataResult = await metadataResponse.json();
+          if (!metadataResponse.ok) throw new Error(metadataResult.error || "Product details could not be saved.");
+          metadataMessage += " Product details saved to your seller inventory.";
+        } catch (metadataError) {
+          metadataMessage += " Your on-chain registration is safe, but seller inventory details could not sync. The product remains saved in this browser.";
+          console.error("SureTag seller product metadata sync error", metadataError);
+        }
+        setNotice(metadataMessage + " Transaction: " + tx);
       } else {
         storeProductMetadata(product);
         setNotice("Demo record created locally. It is not an on-chain warranty record.");
