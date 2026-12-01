@@ -141,8 +141,8 @@ export default function SureTagApp() {
   const [lookupValue, setLookupValue] = useState("STG-DEMO-001");
   const [lookupFeedback, setLookupFeedback] = useState<{ message: string; success: boolean } | null>(null);
   const lookupFeedbackRef = useRef<HTMLDivElement | null>(null);
-  const [productName, setProductName] = useState("Studio Headphones");
-  const [brand, setBrand] = useState("Northstar Audio");
+  const [productName, setProductName] = useState("");
+  const [brand, setBrand] = useState("");
   const [ownerValue, setOwnerValue] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0,10));
   const [warrantyDays, setWarrantyDays] = useState("365");
@@ -875,8 +875,8 @@ export default function SureTagApp() {
             <span className={"rounded-full px-3 py-1 text-[9px] font-extrabold " + (registryConfigured ? "bg-[#e8f7ed] text-[#16774a]" : "bg-amber-50 text-amber-700")}>{registryConfigured ? "ON-CHAIN MODE" : "LOCAL DEMO MODE"}</span>
           </div>
           <form onSubmit={registerProduct} className="grid gap-4 sm:grid-cols-2">
-            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="product-name">PRODUCT NAME</label><input id="product-name" className="field" value={productName} onChange={e=>setProductName(e.target.value)} required minLength={2} maxLength={80}/></div>
-            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="brand">BRAND / MAKER</label><input id="brand" className="field" value={brand} onChange={e=>setBrand(e.target.value)} required minLength={2} maxLength={60}/></div>
+            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="product-name">PRODUCT NAME</label><input id="product-name" className="field" placeholder="Enter product name" value={productName} onChange={e=>setProductName(e.target.value)} required minLength={2} maxLength={80}/></div>
+            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="brand">BRAND / MAKER</label><input id="brand" className="field" placeholder="Enter brand or maker" value={brand} onChange={e=>setBrand(e.target.value)} required minLength={2} maxLength={60}/></div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="owner">CUSTOMER WALLET ADDRESS</label><input id="owner" className="field mono text-[11px]" value={ownerValue} onChange={e=>setOwnerValue(e.target.value)} placeholder="0x…" required/></div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="purchase-date">PURCHASE DATE</label><input id="purchase-date" type="date" className="field" value={purchaseDate} onChange={e=>setPurchaseDate(e.target.value)} required/></div>
             <div className="sm:col-span-2"><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="warranty-days">WARRANTY DURATION</label><select id="warranty-days" className="field" value={warrantyDays} onChange={e=>setWarrantyDays(e.target.value)}><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option></select></div>
