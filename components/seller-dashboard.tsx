@@ -35,6 +35,7 @@ type Claim = {
   ownerAddress: string;
   complaint: string;
   txHash: string;
+  evidenceHash: string;
   onchainApproved: boolean;
   circuitHealthy: boolean;
   inputMask: number;
