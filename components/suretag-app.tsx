@@ -49,6 +49,14 @@ const REGISTRY_ABI = [
     outputs: [{name:"recordExists",type:"bool"},{name:"active",type:"bool"},{name:"inputMask",type:"uint8"},{name:"circuitOutput",type:"bytes"},{name:"approved",type:"bool"},{name:"circuitHealthy",type:"bool"}] },
   { type: "function", name: "submitClaim", stateMutability: "nonpayable",
     inputs: [{name:"productId",type:"bytes32"},{name:"evidenceHash",type:"bytes32"}], outputs: [{name:"approved",type:"bool"}] },
+  { type: "function", name: "getClaimCount", stateMutability: "view",
+    inputs: [{name:"productId",type:"bytes32"}], outputs: [{name:"count",type:"uint256"}] },
+  { type: "function", name: "getClaim", stateMutability: "view",
+    inputs: [{name:"productId",type:"bytes32"},{name:"index",type:"uint256"}],
+    outputs: [{name:"claim",type:"tuple",components:[
+      {name:"claimant",type:"address"},{name:"evidenceHash",type:"bytes32"},{name:"submittedAt",type:"uint64"},
+      {name:"approved",type:"bool"},{name:"inputMask",type:"uint8"},{name:"circuitOutput",type:"bytes"},{name:"circuitHealthy",type:"bool"}
+    ]}] },
   { type: "event", name: "WarrantyRegistered", anonymous: false,
     inputs: [{name:"productId",type:"bytes32",indexed:true},{name:"seller",type:"address",indexed:true},{name:"owner",type:"address",indexed:true},{name:"purchasedAt",type:"uint64",indexed:false},{name:"expiresAt",type:"uint64",indexed:false},{name:"metadataHash",type:"bytes32",indexed:false}] },
   { type: "event", name: "ClaimSubmitted", anonymous: false,
@@ -284,21 +292,36 @@ export default function SureTagApp() {
       if (registryConfigured && !record.demo) {
         const { wallet, account } = await getWalletClient();
         if (account.toLowerCase() !== record.owner.toLowerCase()) throw new Error("Connect the registered product owner's wallet to submit this claim.");
-        const preview: any = await publicClient.readContract({
-          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "previewClaim", args: [record.hash]
-        });
         const tx = await wallet.writeContract({
           address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "submitClaim",
           args: [record.hash, evidenceHash], account
         });
         const receipt = await publicClient.waitForTransactionReceipt({ hash: tx });
         if (receipt.status !== "success") throw new Error("The claim transaction failed.");
+
+        // Read the claim back from storage so the UI displays the exact on-chain decision.
+        const claimCount = await publicClient.readContract({
+          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "getClaimCount", args: [record.hash]
+        });
+        if (claimCount === 0n) throw new Error("The transaction succeeded, but no stored claim was found.");
+        const stored: any = await publicClient.readContract({
+          address: REGISTRY_ADDRESS!, abi: REGISTRY_ABI, functionName: "getClaim",
+          args: [record.hash, claimCount - 1n]
+        });
+        const values: any[] = Array.isArray(stored) ? stored : [
+          stored.claimant, stored.evidenceHash, stored.submittedAt, stored.approved,
+          stored.inputMask, stored.circuitOutput, stored.circuitHealthy
+        ];
+        const inputMask = Number(values[4]);
+        const circuitOutput = values[5] as string;
+        const healthy = Boolean(values[6]);
         setClaimResult({
-          approved: Boolean(preview.approved), healthy: Boolean(preview.circuitHealthy),
-          inputMask: Number(preview.inputMask), output: preview.circuitOutput as string,
+          approved: Boolean(values[3]), healthy,
+          inputMask: Number.isFinite(inputMask) ? inputMask : 0,
+          output: typeof circuitOutput === "string" ? circuitOutput : "Unavailable",
           txHash: tx, demo: false
         });
-        setNotice("Claim decision recorded on X Layer. Review the transaction receipt below.");
+        setNotice("Claim decision read back from X Layer storage. Review the transaction receipt below.");
       } else {
         const active = Math.floor(Date.now()/1000) <= record.expiresAt;
         const inputMask = (record.exists ? 1 : 0) | (active ? 2 : 0);
