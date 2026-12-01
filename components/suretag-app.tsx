@@ -133,11 +133,12 @@ export default function SureTagApp() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    // Avoid iOS/embedded-wallet browsers restoring the previous scroll position on reload.
+    // Always start at the top after a reload, including when a section hash was left in the URL.
     window.history.scrollRestoration = "manual";
-    if (!window.location.hash) {
-      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    if (window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
+    window.scrollTo(0, 0);
     runCircuitCheck();
     loadDemoSample();
     const productFromLink = new URLSearchParams(window.location.search).get("product");
