@@ -85,7 +85,7 @@ The chain does not inspect the physical product, receipt or repair evidence. Sur
 
 - Product/service: SureTag warranty registration and verifiable claim decisions.
 - Target users: retailers, repair shops, distributors, brands and customers.
-- Access link: pending first successful Railway deployment.
+- Access link: https://suretag-production.up.railway.app (Railway deployment is online; current app is in clearly labelled Demo Mode until the SureTagRegistry contract is deployed).
 - TapeOut ecosystem feature: Cerebr processor circuit #1, called through eval by SureTagRegistry; see processor address and ID above.
 - SureTagRegistry address: pending user-approved X Layer deployment.
 - Demo video: pending recording; maximum length three minutes.
@@ -101,15 +101,15 @@ The chain does not inspect the physical product, receipt or repair evidence. Sur
 
 ## Final submission checklist
 
-- [ ] Working app access link.
+- [x] Working app access link (https://suretag-production.up.railway.app).
 - [ ] Product and customer problem described.
 - [ ] Target users and acquisition approach described.
 - [ ] Revenue model and user retention rationale described.
 - [ ] Exact TapeOut project/features used are named and linked.
 - [ ] Actual TapeOut evaluation is part of the claim decision path.
-- [ ] X Layer registry contract is deployed and verified.
+- [ ] X Layer registry contract is deployed and verified (requires user-controlled wallet deployment).
 - [ ] Correct processor contract address and circuit ID are recorded in the form/materials.
-- [ ] At least one live registration and claim transaction demonstrated.
+- [ ] At least one live registration and claim transaction demonstrated (blocked until registry deployment).
 - [ ] New hackathon work is identified and supported by commits.
 - [ ] Three-minute demo video prepared and checked.
 - [ ] No demo/local data is represented as an on-chain record.
