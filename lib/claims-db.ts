@@ -67,6 +67,21 @@ export async function ensureClaimsSchema(): Promise<void> {
           ON suretag_claims (lower(seller_address), created_at DESC);
         CREATE INDEX IF NOT EXISTS suretag_claims_product_idx
           ON suretag_claims (upper(product_id));
+        CREATE TABLE IF NOT EXISTS suretag_products (
+          product_hash text PRIMARY KEY,
+          product_id text NOT NULL,
+          product_name text NOT NULL,
+          brand text NOT NULL DEFAULT '',
+          seller_address text NOT NULL,
+          owner_address text NOT NULL,
+          purchased_at bigint NOT NULL,
+          expires_at bigint NOT NULL,
+          metadata_hash text NOT NULL,
+          tx_hash text NOT NULL UNIQUE,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS suretag_products_seller_created_idx
+          ON suretag_products (lower(seller_address), created_at DESC);
       `);
     })().catch((error) => {
       globalDb.suretagSchema = undefined;
