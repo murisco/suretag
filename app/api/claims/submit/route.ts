@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
-import { isAddress, isHex } from "viem";
+import { isAddress } from "viem";
 import {
   consumeWalletChallenge, encryptComplaint, ensureClaimsSchema, getDb,
   hashComplaint, verifyOnchainClaim,
@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
 
     if (!isAddress(address)) return Response.json({ error: "A valid claimant wallet is required." }, { status: 400 });
     if (!/^STG-[A-Z0-9-]{4,40}$/.test(productId)) return Response.json({ error: "Invalid SureTag product ID." }, { status: 400 });
-    if (!isHex(productHash, { size: 32 }) || !isHex(txHash, { size: 32 })) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(productHash) || !/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
       return Response.json({ error: "A valid product hash and transaction hash are required." }, { status: 400 });
     }
     if (complaint.length < 8 || complaint.length > 5000) {
