@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   createPublicClient, createWalletClient, custom, defineChain, http,
   isAddress, keccak256, stringToHex, toHex, type Address, type Hex
@@ -97,6 +97,8 @@ export default function SureTagApp() {
   const [circuitLoading, setCircuitLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [claimError, setClaimError] = useState("");
+  const claimErrorRef = useRef<HTMLDivElement | null>(null);
   const [record, setRecord] = useState<ProductRecord | null>(null);
   const [lookupValue, setLookupValue] = useState("STG-DEMO-001");
   const [productName, setProductName] = useState("Studio Headphones");
@@ -116,6 +118,15 @@ export default function SureTagApp() {
     const productFromLink = new URLSearchParams(window.location.search).get("product");
     if (productFromLink) setLookupValue(productFromLink.toUpperCase());
   }, []);
+
+  useEffect(() => {
+    if (!claimError) return;
+    const frame = window.requestAnimationFrame(() => {
+      claimErrorRef.current?.focus({ preventScroll: true });
+      claimErrorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [claimError]);
 
   function loadDemoSample() {
     const sample = getDemoProducts()[0];
@@ -265,8 +276,8 @@ export default function SureTagApp() {
   }
 
   async function submitClaim(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setNotice(""); setBusy(true); setClaimResult(null);
-    if (!record) { setBusy(false); setError("Look up a product before submitting a claim."); return; }
+    event.preventDefault(); setError(""); setClaimError(""); setNotice(""); setBusy(true); setClaimResult(null);
+    if (!record) { setBusy(false); setClaimError("Look up a product before submitting a claim."); return; }
     try {
       const evidenceHash = keccak256(stringToHex(claimNote.trim()));
       if (claimNote.trim().length < 8) throw new Error("Add a short description of the issue first.");
@@ -303,7 +314,7 @@ export default function SureTagApp() {
         setNotice("TapeOut evaluated the demo claim, but no SureTag claim transaction was submitted.");
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not evaluate the claim.");
+      setClaimError(e instanceof Error ? e.message : "Could not evaluate the claim.");
     } finally {
       setBusy(false);
     }
@@ -453,6 +464,7 @@ export default function SureTagApp() {
                     <input className="field text-[12px]" value={claimNote} onChange={e=>setClaimNote(e.target.value)} aria-label="Describe the issue" placeholder="Describe the issue"/>
                     <button disabled={busy} type="submit" className="btn-primary shrink-0 disabled:opacity-60">{busy ? "Evaluating…" : "Evaluate claim"} <ArrowRight size={14}/></button>
                   </form>
+                  {claimError && <div ref={claimErrorRef} tabIndex={-1} role="alert" aria-live="assertive" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700 shadow-sm">{claimError}</div>}
                   {claimResult && <div className="mt-4 rounded-xl border border-[#e3ebe5] bg-[#f8fbf8] p-4">
                     <div className="flex items-center gap-2">
                       {claimResult.approved ? <CheckCircle2 size={18} className="text-[#18814f]"/> : <CircleHelp size={18} className="text-[#a46b37]"/>}
