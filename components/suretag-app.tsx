@@ -623,7 +623,7 @@ export default function SureTagApp() {
           logs.map(log => String(log.args.productId).toLowerCase())
         )).map(value => value as Hex);
 
-        const verified = await mapWarrantyWork(uniqueHashes, WARRANTY_SCAN_CONCURRENCY, async hash => {
+        const verified = await mapWarrantyWork<Hex, ProductRecord | null>(uniqueHashes, WARRANTY_SCAN_CONCURRENCY, async hash => {
           const warranty: any = await publicClient.readContract({
             address: REGISTRY_ADDRESS!,
             abi: REGISTRY_ABI,
