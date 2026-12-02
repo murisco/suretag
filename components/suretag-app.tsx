@@ -1003,44 +1003,6 @@ export default function SureTagApp() {
                 <input id="lookup-id" className="field mono text-[13px]" value={lookupValue} onChange={e=>setLookupValue(e.target.value)} placeholder="STG-XXXXXXXXXX"/>
                 <button type="submit" disabled={busy} className="btn-primary mt-3 w-full disabled:opacity-60">{busy ? "Checking…" : "Check warranty"} <ArrowRight size={15}/></button>
               </form>
-              <div className="mt-5 rounded-xl border border-[#dce8df] bg-[#f7fbf8] p-4">
-                <div className="flex items-center gap-2">
-                  <Wallet size={16} className="text-[#238052]"/>
-                  <div className="font-extrabold text-[13px] text-[#244333]">Lost your product ID?</div>
-                </div>
-                <p className="mt-2 text-[11px] leading-5 text-[#7b8a81]">
-                  Connect the wallet used as the registered product owner. SureTag will search its on-chain warranty records. This is read-only and does not require a transaction.
-                </p>
-                <button type="button" onClick={() => void discoverMyWarranties()} disabled={warrantySearchBusy} className="btn-secondary mt-3 w-full text-[12px] disabled:opacity-60">
-                  {warrantySearchBusy ? "Searching X Layer…" : "Find My Warranties"} <ArrowRight size={14}/>
-                </button>
-                {warrantySearchMessage && <div role="status" className="mt-3 rounded-lg bg-white px-3 py-2 text-[10px] leading-5 text-[#517260]">{warrantySearchMessage}</div>}
-                {warrantySearchProgress && <div role="status" aria-live="polite" className="mt-3 flex items-start gap-2 rounded-lg bg-white px-3 py-2 text-[10px] leading-5 text-[#517260]"><span className="mt-0.5 inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-[#b6cfc0] border-t-[#187b50]"/><span>{warrantySearchProgress}</span></div>}
-                {warrantySearchError && <div role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-[10px] leading-5 text-red-700">{warrantySearchError}</div>}
-                {myWarranties.length > 0 && <div className="mt-3 space-y-2">
-                  <div className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#819188]">Your warranties · {myWarranties.length}</div>
-                  {myWarranties.map(item => {
-                    const active = item.expiresAt >= Math.floor(Date.now() / 1000);
-                    const legacy = item.serial.startsWith("0x");
-                    return <div key={item.hash} className="rounded-xl border border-[#e5ece7] bg-white p-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-[12px] font-extrabold text-[#294535]">{item.name}</div>
-                          <div className="mono mt-1 break-all text-[10px] text-[#7b8a81]">{item.serial}</div>
-                          {legacy && <div className="mt-1 text-[9px] text-[#9a7a4d]">Older record · original product ID was not stored in a recoverable format</div>}
-                        </div>
-                        <span className={`shrink-0 rounded-full px-2 py-1 text-[9px] font-extrabold ${active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]"}`}>{active ? "ACTIVE" : "EXPIRED"}</span>
-                      </div>
-                      <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
-                        <div><div className="text-[#9aa69f]">Purchased</div><div className="mt-0.5 font-bold text-[#3c5948]">{dateLabel(item.purchasedAt)}</div></div>
-                        <div><div className="text-[#9aa69f]">Expires</div><div className="mt-0.5 font-bold text-[#3c5948]">{dateLabel(item.expiresAt)}</div></div>
-                      </div>
-                      <button type="button" onClick={() => { setRecord(item); setLookupValue(item.serial); setClaimResult(null); setNotice("Warranty verified from your connected owner wallet."); }} className="btn-secondary mt-3 w-full text-[10px]">View warranty <ArrowRight size={12}/></button>
-                    </div>;
-                  })}
-                </div>}
-
-              </div>
               {lookupFeedback && <div ref={lookupFeedbackRef} tabIndex={-1} role={lookupFeedback.success ? "status" : "alert"} aria-live="polite" className={"mt-3 rounded-xl border px-4 py-3 text-sm font-semibold " + (lookupFeedback.success ? "border-[#d5eadc] bg-[#f0faf3] text-[#226746]" : "border-red-200 bg-red-50 text-red-700")}>{lookupFeedback.message}</div>}
               <div className="mt-5 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[11px] leading-5 text-[#7a8981]"><QrCode size={15} className="mt-0.5 shrink-0 text-[#31805b]"/> QR code support can point directly to this product lookup. You can also copy a product ID from its warranty card.</div>
             </div>
