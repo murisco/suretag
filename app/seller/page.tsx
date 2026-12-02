@@ -1,7 +1,5 @@
-import SellerDashboard from "@/components/seller-dashboard";
-
-export const metadata = { title: "Seller Claims — SureTag" };
+import { redirect } from "next/navigation";
 
 export default function SellerPage() {
-  return <SellerDashboard />;
+  redirect("/account");
 }
