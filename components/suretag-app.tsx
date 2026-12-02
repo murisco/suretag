@@ -81,11 +81,67 @@ const WARRANTY_REGISTERED_EVENT = {
   ],
 } as const;
 
-const WARRANTY_SEARCH_WINDOW = 500_000n;
-// X Layer public RPC rejects eth_getLogs ranges greater than 100 blocks.
+// The registry was deployed on X Layer on 1 Dec 2026. Begin just before
+// deployment rather than scanning hundreds of thousands of unrelated blocks.
+const WARRANTY_SCAN_START_TIMESTAMP = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
+const WARRANTY_SCAN_WINDOW = 1_000n;
 const WARRANTY_LOG_CHUNK = 100n;
+const WARRANTY_SCAN_CONCURRENCY = 10;
+const WARRANTY_CACHE_VERSION = 1;
 
 const publicClient = createPublicClient({ chain: X_LAYER, transport: http() });
+const warrantyScanClient = createPublicClient({
+  chain: X_LAYER,
+  transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", {
+    timeout: 20_000,
+    retryCount: 1,
+    retryDelay: 500,
+  }),
+});
+
+type CustomerWarrantyCache = {
+  version: number;
+  records: ProductRecord[];
+  startBlock: string;
+  nextBlock: string | null;
+  lastScannedBlock: string;
+};
+
+async function mapWarrantyWork<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  async function runWorker() {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker()));
+  return results;
+}
+
+async function findWarrantyStartBlock(targetTimestamp: number, latestBlock: bigint): Promise<bigint> {
+  const latest = await warrantyScanClient.getBlock({ blockNumber: latestBlock });
+  if (Number(latest.timestamp) < targetTimestamp) return latestBlock + 1n;
+
+  let low = 0n;
+  let high = latestBlock;
+  const genesis = await warrantyScanClient.getBlock({ blockNumber: 0n });
+  if (Number(genesis.timestamp) >= targetTimestamp) return 0n;
+
+  while (high - low > 1n) {
+    const middle = (low + high) / 2n;
+    const block = await warrantyScanClient.getBlock({ blockNumber: middle });
+    if (Number(block.timestamp) >= targetTimestamp) high = middle;
+    else low = middle;
+  }
+  return high;
+}
 
 type ProductRecord = {
   serial: string; hash: Hex; name: string; brand: string; seller: string; owner: string;
@@ -159,7 +215,7 @@ export default function SureTagApp() {
   const [warrantySearchBusy, setWarrantySearchBusy] = useState(false);
   const [warrantySearchMessage, setWarrantySearchMessage] = useState("");
   const [warrantySearchError, setWarrantySearchError] = useState("");
-  const [olderWarrantyCursor, setOlderWarrantyCursor] = useState<bigint | null>(null);
+  const [warrantySearchProgress, setWarrantySearchProgress] = useState("");
 
   useEffect(() => {
     // Always start at the top after a reload, including when a section hash was left in the URL.
@@ -212,7 +268,7 @@ export default function SureTagApp() {
 
   useEffect(() => {
     setMyWarranties([]);
-    setOlderWarrantyCursor(null);
+    setWarrantySearchProgress("");
     setWarrantySearchMessage("");
     setWarrantySearchError("");
   }, [walletAddress]);
@@ -471,9 +527,11 @@ export default function SureTagApp() {
     }
   }
 
-  async function discoverMyWarranties(older = false) {
+  async function discoverMyWarranties() {
     setWarrantySearchError("");
     setWarrantySearchMessage("");
+    setWarrantySearchProgress("");
+
     if (!registryConfigured) {
       setWarrantySearchError("My Warranties requires the live X Layer registry. Demo records are local to this browser.");
       return;
@@ -482,46 +540,90 @@ export default function SureTagApp() {
       await connectWallet();
       return;
     }
+    if (warrantySearchBusy) return;
 
+    const ownerAddress = walletAddress;
+    const cacheKey = "suretag-customer-warranties-v1:" + ownerAddress.toLowerCase();
     setWarrantySearchBusy(true);
+
     try {
-      const latest = older ? null : await publicClient.getBlockNumber();
-      const toBlock = older ? olderWarrantyCursor : latest;
-      if (toBlock === null) throw new Error("There are no older blocks left to search.");
-      const fromBlock = toBlock > WARRANTY_SEARCH_WINDOW
-        ? toBlock - WARRANTY_SEARCH_WINDOW + 1n
-        : 0n;
-      const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
-      for (let start = fromBlock; start <= toBlock; start += WARRANTY_LOG_CHUNK) {
-        const end = start + WARRANTY_LOG_CHUNK - 1n > toBlock
-          ? toBlock
-          : start + WARRANTY_LOG_CHUNK - 1n;
-        ranges.push({ fromBlock: start, toBlock: end });
+      let cache: CustomerWarrantyCache | null = null;
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as CustomerWarrantyCache;
+          if (parsed.version === WARRANTY_CACHE_VERSION && Array.isArray(parsed.records)) cache = parsed;
+        }
+      } catch {
+        // Ignore invalid or older local cache and rebuild from X Layer.
       }
 
-      const logs: any[] = [];
-      // Each request stays within X Layer's 100-block limit. Run a small
-      // bounded batch in parallel to keep the customer lookup reasonably quick.
-      for (let i = 0; i < ranges.length; i += 10) {
-        const batch = await Promise.all(ranges.slice(i, i + 10).map(range =>
-          publicClient.getLogs({
-            address: REGISTRY_ADDRESS!,
-            event: WARRANTY_REGISTERED_EVENT,
-            args: { owner: walletAddress },
-            fromBlock: range.fromBlock,
-            toBlock: range.toBlock,
-          })
-        ));
-        logs.push(...batch.flat());
+      const records = new Map<string, ProductRecord>();
+      for (const item of cache?.records || []) records.set(item.hash.toLowerCase(), item);
+      setMyWarranties(Array.from(records.values()).sort((a, b) => b.purchasedAt - a.purchasedAt));
+      if (records.size) {
+        setWarrantySearchMessage(`Loaded ${records.size} saved warranty record${records.size === 1 ? "" : "s"}. Checking for updates…`);
       }
 
-      const hashes = Array.from(new Set(
-        logs.map(log => String(log.args.productId).toLowerCase())
-      )).map(value => value as Hex);
+      setWarrantySearchProgress("Connecting to X Layer…");
+      const latestBlock = await warrantyScanClient.getBlockNumber();
+      let startBlock = cache ? BigInt(cache.startBlock) : await findWarrantyStartBlock(WARRANTY_SCAN_START_TIMESTAMP, latestBlock);
+      let lastScannedBlock = cache ? BigInt(cache.lastScannedBlock) : startBlock - 1n;
+      let nextBlock = cache
+        ? (cache.nextBlock === null ? lastScannedBlock + 1n : BigInt(cache.nextBlock))
+        : startBlock;
 
-      const discovered: ProductRecord[] = [];
-      for (let i = 0; i < hashes.length; i += 5) {
-        const batch = await Promise.all(hashes.slice(i, i + 5).map(async hash => {
+      const saveCache = (next: bigint | null, lastScanned: bigint) => {
+        const value: CustomerWarrantyCache = {
+          version: WARRANTY_CACHE_VERSION,
+          records: Array.from(records.values()).sort((a, b) => b.purchasedAt - a.purchasedAt),
+          startBlock: startBlock.toString(),
+          nextBlock: next === null ? null : next.toString(),
+          lastScannedBlock: lastScanned.toString(),
+        };
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(value));
+        } catch {
+          // The on-chain scan still works if browser storage is full or unavailable.
+        }
+      };
+
+      const addRecords = (items: ProductRecord[]) => {
+        for (const item of items) records.set(item.hash.toLowerCase(), item);
+        const sorted = Array.from(records.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
+        setMyWarranties(sorted);
+        return sorted.length;
+      };
+
+      const scanWindow = async (fromBlock: bigint, toBlock: bigint): Promise<ProductRecord[]> => {
+        const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
+        for (let start = fromBlock; start <= toBlock; start += WARRANTY_LOG_CHUNK) {
+          const end = start + WARRANTY_LOG_CHUNK - 1n > toBlock ? toBlock : start + WARRANTY_LOG_CHUNK - 1n;
+          ranges.push({ fromBlock: start, toBlock: end });
+        }
+
+        const logs: any[] = [];
+        for (let index = 0; index < ranges.length; index += WARRANTY_SCAN_CONCURRENCY) {
+          const batch = await Promise.all(ranges.slice(index, index + WARRANTY_SCAN_CONCURRENCY).map(range =>
+            warrantyScanClient.getLogs({
+              address: REGISTRY_ADDRESS!,
+              event: WARRANTY_REGISTERED_EVENT,
+              args: { owner: ownerAddress },
+              fromBlock: range.fromBlock,
+              toBlock: range.toBlock,
+            })
+          ));
+          logs.push(...batch.flat());
+          setWarrantySearchProgress(
+            `Checking blocks ${fromBlock.toString()}–${toBlock.toString()} · ${Math.min(index + WARRANTY_SCAN_CONCURRENCY, ranges.length)} of ${ranges.length} requests · ${records.size} found`
+          );
+        }
+
+        const uniqueHashes = Array.from(new Set(
+          logs.map(log => String(log.args.productId).toLowerCase())
+        )).map(value => value as Hex);
+
+        const verified = await mapWarrantyWork(uniqueHashes, WARRANTY_SCAN_CONCURRENCY, async hash => {
           const warranty: any = await publicClient.readContract({
             address: REGISTRY_ADDRESS!,
             abi: REGISTRY_ABI,
@@ -530,7 +632,7 @@ export default function SureTagApp() {
           });
           const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
           const owner = String(Array.isArray(warranty) ? warranty[1] : warranty.owner || "");
-          if (!exists || owner.toLowerCase() !== walletAddress.toLowerCase()) return null;
+          if (!exists || owner.toLowerCase() !== ownerAddress.toLowerCase()) return null;
 
           const decoded = decodeProductId(hash);
           const readableId = /^STG-[A-Z0-9-]{4,40}$/.test(decoded);
@@ -540,7 +642,9 @@ export default function SureTagApp() {
             try {
               const saved = localStorage.getItem("suretag-meta-" + serial);
               if (saved) meta = JSON.parse(saved);
-            } catch { /* Metadata is optional and remains offchain. */ }
+            } catch {
+              // Names and brands are optional off-chain metadata.
+            }
           }
           return {
             serial,
@@ -555,26 +659,47 @@ export default function SureTagApp() {
             exists: true,
             demo: false,
           } satisfies ProductRecord;
-        }));
-        for (const item of batch) if (item) discovered.push(item);
+        });
+
+        return verified.filter((item): item is ProductRecord => item !== null);
+      };
+
+      const totalBlocks = latestBlock >= startBlock ? latestBlock - startBlock + 1n : 0n;
+      while (nextBlock <= latestBlock) {
+        if (walletAddress?.toLowerCase() !== ownerAddress.toLowerCase()) {
+          throw new Error("The connected wallet changed. Reconnect the correct customer wallet and search again.");
+        }
+        const windowEnd = nextBlock + WARRANTY_SCAN_WINDOW - 1n > latestBlock
+          ? latestBlock
+          : nextBlock + WARRANTY_SCAN_WINDOW - 1n;
+
+        setWarrantySearchProgress(
+          `Scanning X Layer history · ${Number(nextBlock - startBlock + 1n).toLocaleString()} of ${Number(totalBlocks).toLocaleString()} blocks checked · ${records.size} found`
+        );
+
+        const discovered = await scanWindow(nextBlock, windowEnd);
+        const foundCount = addRecords(discovered);
+        lastScannedBlock = windowEnd;
+        nextBlock = windowEnd + 1n;
+        saveCache(nextBlock <= latestBlock ? nextBlock : null, lastScannedBlock);
+        setWarrantySearchProgress(
+          `Scanned ${Number(lastScannedBlock - startBlock + 1n).toLocaleString()} of ${Number(totalBlocks).toLocaleString()} blocks · ${foundCount} warranty record${foundCount === 1 ? "" : "s"} found`
+        );
       }
 
-      setMyWarranties(current => {
-        const merged = new Map<string, ProductRecord>();
-        if (older) current.forEach(item => merged.set(item.hash.toLowerCase(), item));
-        discovered.forEach(item => merged.set(item.hash.toLowerCase(), item));
-        return Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
-      });
-      setOlderWarrantyCursor(fromBlock > 0n ? fromBlock - 1n : null);
+      // Save the fully checked height. Next search only checks blocks added since this run.
+      saveCache(null, latestBlock);
+      setWarrantySearchProgress("");
       setWarrantySearchMessage(
-        discovered.length
-          ? `Found ${discovered.length} warranty record${discovered.length === 1 ? "" : "s"} in this X Layer block range.`
-          : "No matching warranties were found in this range. Search older records or check that this is the wallet used at purchase."
+        records.size
+          ? `Found ${records.size} warranty record${records.size === 1 ? "" : "s"} for this wallet. Full SureTag registry history checked.`
+          : "No warranties were found for this wallet in SureTag's registry history."
       );
     } catch (e) {
-      setWarrantySearchError(e instanceof Error
-        ? e.message + " You can retry or use the product ID lookup."
-        : "Could not scan X Layer warranty events. Please retry or use the product ID lookup.");
+      setWarrantySearchError(
+        e instanceof Error ? e.message : "Could not scan X Layer warranty events. Please retry."
+      );
+      setWarrantySearchProgress("Search paused. Your saved results are kept; tap Find My Warranties to resume.");
     } finally {
       setWarrantySearchBusy(false);
     }
@@ -778,10 +903,11 @@ export default function SureTagApp() {
                 <p className="mt-2 text-[11px] leading-5 text-[#7b8a81]">
                   Connect the wallet used as the registered product owner. SureTag will search its on-chain warranty records. This is read-only and does not require a transaction.
                 </p>
-                <button type="button" onClick={() => void discoverMyWarranties(false)} disabled={warrantySearchBusy} className="btn-secondary mt-3 w-full text-[12px] disabled:opacity-60">
+                <button type="button" onClick={() => void discoverMyWarranties()} disabled={warrantySearchBusy} className="btn-secondary mt-3 w-full text-[12px] disabled:opacity-60">
                   {warrantySearchBusy ? "Searching X Layer…" : "Find My Warranties"} <ArrowRight size={14}/>
                 </button>
                 {warrantySearchMessage && <div role="status" className="mt-3 rounded-lg bg-white px-3 py-2 text-[10px] leading-5 text-[#517260]">{warrantySearchMessage}</div>}
+                {warrantySearchProgress && <div role="status" aria-live="polite" className="mt-3 flex items-start gap-2 rounded-lg bg-white px-3 py-2 text-[10px] leading-5 text-[#517260]"><span className="mt-0.5 inline-block h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-[#b6cfc0] border-t-[#187b50]"/><span>{warrantySearchProgress}</span></div>}
                 {warrantySearchError && <div role="alert" className="mt-3 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-[10px] leading-5 text-red-700">{warrantySearchError}</div>}
                 {myWarranties.length > 0 && <div className="mt-3 space-y-2">
                   <div className="text-[10px] font-extrabold uppercase tracking-[.1em] text-[#819188]">Your warranties · {myWarranties.length}</div>
@@ -805,9 +931,7 @@ export default function SureTagApp() {
                     </div>;
                   })}
                 </div>}
-                {olderWarrantyCursor !== null && <button type="button" onClick={() => void discoverMyWarranties(true)} disabled={warrantySearchBusy} className="mt-3 w-full rounded-lg border border-[#dce8df] px-3 py-2 text-[10px] font-bold text-[#42634f] disabled:opacity-50">
-                  Search older registrations
-                </button>}
+
               </div>
               {lookupFeedback && <div ref={lookupFeedbackRef} tabIndex={-1} role={lookupFeedback.success ? "status" : "alert"} aria-live="polite" className={"mt-3 rounded-xl border px-4 py-3 text-sm font-semibold " + (lookupFeedback.success ? "border-[#d5eadc] bg-[#f0faf3] text-[#226746]" : "border-red-200 bg-red-50 text-red-700")}>{lookupFeedback.message}</div>}
               <div className="mt-5 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[11px] leading-5 text-[#7a8981]"><QrCode size={15} className="mt-0.5 shrink-0 text-[#31805b]"/> QR code support can point directly to this product lookup. You can also copy a product ID from its warranty card.</div>
