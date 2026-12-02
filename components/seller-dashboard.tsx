@@ -51,8 +51,8 @@ const WARRANTY_ABI = [{
     { name: "metadataHash", type: "bytes32" }, { name: "exists", type: "bool" },
   ] }],
 }] as const;
-const PRODUCT_SCAN_WINDOW = 500_000n;
-const PRODUCT_LOG_CHUNK = 10_000n;
+const PRODUCT_SCAN_WINDOW = 10_000n;
+const PRODUCT_LOG_CHUNK = 100n;
 
 type RegisteredProduct = {
   hash: Hex;
