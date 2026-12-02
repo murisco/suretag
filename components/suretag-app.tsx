@@ -83,8 +83,8 @@ const WARRANTY_REGISTERED_EVENT = {
 
 // The registry was deployed on X Layer on 1 Dec 2026. Begin just before
 // deployment rather than scanning hundreds of thousands of unrelated blocks.
-const WARRANTY_SCAN_START_TIMESTAMP = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
-const WARRANTY_SCAN_WINDOW = 1_000n;
+const WARRANTY_SCAN_START_TIMESTAMP = Math.floor(Date.UTC(2026, 11, 1, 0, 0, 0) / 1000);
+const WARRANTY_SCAN_WINDOW = 5_000n;
 const WARRANTY_LOG_CHUNK = 100n;
 const WARRANTY_SCAN_CONCURRENCY = 10;
 const WARRANTY_CACHE_VERSION = 1;
