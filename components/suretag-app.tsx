@@ -201,24 +201,19 @@ const decodeProductId = (hash: Hex) => {
 };
 const daysLeft = (expiresAt: number) => Math.ceil((expiresAt * 1000 - Date.now()) / 86400000);
 
-function getDemoProducts(): ProductRecord[] {
-  const now = Math.floor(Date.now() / 1000);
+function getSavedLocalProducts(): ProductRecord[] {
   const saved = typeof window !== "undefined" ? localStorage.getItem("suretag-demo-products") : null;
-  const fromStorage = saved ? JSON.parse(saved) as ProductRecord[] : [];
-  const sample: ProductRecord = {
-    serial: "STG-DEMO-001",
-    hash: productHash("STG-DEMO-001"),
-    name: "Studio Headphones",
-    brand: "Northstar Audio",
-    seller: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
-    owner: "0x8ba1f109551bD432803012645Ac136ddd64DBA72",
-    purchasedAt: now - 48 * 86400,
-    expiresAt: now + 317 * 86400,
-    metadataHash: productHash("sample-metadata-northstar-headphones"),
-    exists: true,
-    demo: true
-  };
-  return [sample, ...fromStorage];
+  if (!saved) return [];
+  try {
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is ProductRecord =>
+          Boolean(item && typeof item.serial === "string")
+        )
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 export default function SureTagApp() {
@@ -233,7 +228,7 @@ export default function SureTagApp() {
   const [claimError, setClaimError] = useState("");
   const claimErrorRef = useRef<HTMLDivElement | null>(null);
   const [record, setRecord] = useState<ProductRecord | null>(null);
-  const [lookupValue, setLookupValue] = useState("STG-DEMO-001");
+  const [lookupValue, setLookupValue] = useState("");
   const [lookupFeedback, setLookupFeedback] = useState<{ message: string; success: boolean } | null>(null);
   const lookupFeedbackRef = useRef<HTMLDivElement | null>(null);
   const [productName, setProductName] = useState("");
@@ -267,7 +262,6 @@ export default function SureTagApp() {
     }
     window.scrollTo(0, 0);
     runCircuitCheck();
-    loadDemoSample();
     const productFromLink = new URLSearchParams(window.location.search).get("product");
     if (productFromLink) setLookupValue(productFromLink.toUpperCase());
 
@@ -336,11 +330,6 @@ export default function SureTagApp() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [claimError]);
-
-  function loadDemoSample() {
-    const sample = getDemoProducts()[0];
-    setRecord(sample);
-  }
 
   async function runCircuitCheck() {
     setCircuitLoading(true);
@@ -440,7 +429,7 @@ export default function SureTagApp() {
   }
 
   function storeProductMetadata(product: ProductRecord) {
-    const saved = getDemoProducts().filter(p => p.serial !== "STG-DEMO-001" && p.serial !== product.serial);
+    const saved = getSavedLocalProducts().filter(p => p.serial !== product.serial);
     saved.push(product);
     localStorage.setItem("suretag-demo-products", JSON.stringify(saved));
     localStorage.setItem("suretag-meta-" + product.serial, JSON.stringify({ name: product.name, brand: product.brand }));
@@ -557,8 +546,8 @@ export default function SureTagApp() {
         setNotice("Warranty record loaded from X Layer.");
         setLookupFeedback({ message: "Warranty found on X Layer. Product record loaded below.", success: true });
       } else {
-        const found = getDemoProducts().find(p => p.serial.toUpperCase() === serial);
-        if (!found) throw new Error("No local demo record found. Try STG-DEMO-001 or register a demo product.");
+        const found = getSavedLocalProducts().find(p => p.serial.toUpperCase() === serial);
+        if (!found) throw new Error("No saved local record was found for that ID. Check that the live X Layer registry is configured or register a product.");
         setRecord(found);
         setNotice("Loaded a local demo record. This is not stored on X Layer.");
         setLookupFeedback({ message: "Sample warranty found. This is demo data, not an on-chain record.", success: true });
@@ -969,7 +958,7 @@ export default function SureTagApp() {
       </header>
       {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
 
-      <section className="container-shell grid items-center gap-12 pb-16 pt-10 md:grid-cols-[1.05fr_.95fr] md:pb-24 md:pt-16">
+      <section className="container-shell pb-16 pt-10 md:pb-24 md:pt-16">
         <div>
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#d9e9df] bg-white px-3 py-1.5 text-[11px] font-bold text-[#327557]">
             <Sparkles size={13}/> WARRANTY RECORDS, MADE VERIFIABLE
@@ -991,36 +980,7 @@ export default function SureTagApp() {
           </div>
         </div>
 
-        <div className="relative">
-          <div className="absolute -right-6 -top-8 h-52 w-52 rounded-full bg-[#bff0d0] blur-3xl opacity-60"/>
-          <div className="relative rounded-[28px] border border-[#dce8df] bg-white p-5 shadow-soft sm:p-7">
-            <div className="flex items-center justify-between">
-              <div><div className="eyebrow">Product passport</div><div className="mt-1 text-sm font-bold text-[#253e32]">Customer warranty view</div></div>
-              <span className="rounded-full bg-[#e9f8ef] px-3 py-1.5 text-[10px] font-extrabold text-[#16754b]">VERIFIED FORMAT</span>
-            </div>
-            <div className="mt-6 rounded-2xl bg-[#f3f7f4] p-4">
-              <div className="flex items-center gap-4">
-                <div className="flex h-[74px] w-[74px] items-center justify-center rounded-xl bg-[#dcece2] text-[#286847]"><PackageCheck size={34}/></div>
-                <div><div className="text-[10px] font-bold uppercase tracking-[.13em] text-[#819188]">Northstar Audio</div><div className="mt-1 text-[18px] font-extrabold tracking-tight text-[#1a3528]">Studio Headphones</div><div className="mt-1 text-[11px] text-[#819188]">STG-DEMO-001</div></div>
-              </div>
-              <div className="my-5 h-px bg-[#dfe8e2]"/>
-              <div className="grid grid-cols-2 gap-4">
-                <div><div className="text-[10px] text-[#839087]">Purchase date</div><div className="mt-1 text-[12px] font-bold text-[#314c3d]">Oct 14, 2026</div></div>
-                <div><div className="text-[10px] text-[#839087]">Warranty ends</div><div className="mt-1 text-[12px] font-bold text-[#314c3d]">Oct 14, 2027</div></div>
-              </div>
-            </div>
-            <div className="mt-4 flex items-center justify-between rounded-xl border border-[#dcece2] bg-[#f6fbf7] p-3">
-              <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#d9f2e2] text-[#16834f]"><Check size={14}/></span><span className="text-[11px] font-bold text-[#2a5940]">Warranty active</span></div>
-              <span className="text-[10px] font-semibold text-[#789083]">Example preview</span>
-            </div>
-            <div className="mt-5 grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-xl bg-[#f8faf8] p-3"><div className="text-[14px] font-black text-[#1a6d48]">01</div><div className="mt-1 text-[9px] font-semibold text-[#829087]">Register</div></div>
-              <div className="rounded-xl bg-[#f8faf8] p-3"><div className="text-[14px] font-black text-[#1a6d48]">02</div><div className="mt-1 text-[9px] font-semibold text-[#829087]">Verify</div></div>
-              <div className="rounded-xl bg-[#f8faf8] p-3"><div className="text-[14px] font-black text-[#1a6d48]">03</div><div className="mt-1 text-[9px] font-semibold text-[#829087]">Claim</div></div>
-            </div>
-            <div className="mt-4 text-center text-[9px] text-[#98a59d]">Illustrative product preview · not an on-chain record</div>
-          </div>
-        </div>
+
       </section>
 
       {(error || notice) && <div className="container-shell mb-6">
@@ -1083,7 +1043,6 @@ export default function SureTagApp() {
               </div>
               {lookupFeedback && <div ref={lookupFeedbackRef} tabIndex={-1} role={lookupFeedback.success ? "status" : "alert"} aria-live="polite" className={"mt-3 rounded-xl border px-4 py-3 text-sm font-semibold " + (lookupFeedback.success ? "border-[#d5eadc] bg-[#f0faf3] text-[#226746]" : "border-red-200 bg-red-50 text-red-700")}>{lookupFeedback.message}</div>}
               <div className="mt-5 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[11px] leading-5 text-[#7a8981]"><QrCode size={15} className="mt-0.5 shrink-0 text-[#31805b]"/> QR code support can point directly to this product lookup. You can also copy a product ID from its warranty card.</div>
-              <div className="mt-4 text-[10px] text-[#9aa69f]">Try the sample ID: <button className="font-bold text-[#267d54] underline" onClick={()=>{setLookupValue("STG-DEMO-001");setRecord(getDemoProducts()[0]);setNotice("Loaded the sample product. Demo data is not on-chain.");}}>STG-DEMO-001</button></div>
             </div>
 
             <div className="panel min-h-[310px] min-w-0 max-w-full overflow-hidden p-5 sm:p-6">
