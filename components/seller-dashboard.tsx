@@ -51,8 +51,57 @@ const WARRANTY_ABI = [{
     { name: "metadataHash", type: "bytes32" }, { name: "exists", type: "bool" },
   ] }],
 }] as const;
+// SureTag's registry was deployed on 1 Dec 2026. Start one day earlier
+// so the first history search includes every registration from deployment.
+const PRODUCT_SCAN_START_TIMESTAMP = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
 const PRODUCT_SCAN_WINDOW = 10_000n;
 const PRODUCT_LOG_CHUNK = 100n;
+const PRODUCT_LOG_CONCURRENCY = 10;
+const PRODUCT_CACHE_VERSION = 2;
+
+async function mapConcurrent<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const output = new Array<R>(items.length);
+  let nextIndex = 0;
+  async function runWorker() {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      output[index] = await worker(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => runWorker()));
+  return output;
+}
+
+async function findBlockAtTimestamp(targetTimestamp: number, latestBlock: bigint): Promise<bigint> {
+  let high = latestBlock;
+  const latest = await publicClient.getBlock({ blockNumber: high });
+  if (Number(latest.timestamp) <= targetTimestamp) return 0n;
+
+  // Find a historical block before the target date, expanding the lookback if needed.
+  let span = 1_000_000n;
+  let low = high > span ? high - span : 0n;
+  let lowBlock = await publicClient.getBlock({ blockNumber: low });
+  while (low > 0n && Number(lowBlock.timestamp) >= targetTimestamp) {
+    span *= 2n;
+    low = high > span ? high - span : 0n;
+    lowBlock = await publicClient.getBlock({ blockNumber: low });
+  }
+  if (Number(lowBlock.timestamp) >= targetTimestamp) return low;
+
+  // Binary-search block timestamps instead of guessing a block production rate.
+  while (high - low > 1n) {
+    const middle = (low + high) / 2n;
+    const block = await publicClient.getBlock({ blockNumber: middle });
+    if (Number(block.timestamp) >= targetTimestamp) high = middle;
+    else low = middle;
+  }
+  return high;
+}
 
 type RegisteredProduct = {
   hash: Hex;
@@ -65,6 +114,14 @@ type RegisteredProduct = {
   expiresAt: number;
   metadataHash: string;
   txHash: string;
+};
+
+type ProductInventoryCache = {
+  version: 2;
+  products: RegisteredProduct[];
+  startBlock: string | null;
+  nextOlderToBlock: string | null;
+  lastScannedBlock: string | null;
 };
 
 type ClaimStatus = "New" | "Under review" | "Approved" | "Rejected";
@@ -135,9 +192,9 @@ export default function SellerDashboard() {
   const [productsLoading, setProductsLoading] = useState(false);
   const [productsError, setProductsError] = useState("");
   const [productsNotice, setProductsNotice] = useState("");
+  const [productsProgress, setProductsProgress] = useState("");
   const [productSearch, setProductSearch] = useState("");
   const [productFilter, setProductFilter] = useState<"All" | "Active" | "Expired">("All");
-  const [olderProductsCursor, setOlderProductsCursor] = useState<bigint | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<"All" | ClaimStatus>("All");
   const [search, setSearch] = useState("");
@@ -217,10 +274,10 @@ export default function SellerDashboard() {
     setProductsLoaded(false);
     setProductsError("");
     setProductsNotice("");
-    setOlderProductsCursor(null);
+    setProductsProgress("");
   }, [address, chainId]);
 
-  async function discoverProducts(older = false) {
+  async function discoverProducts() {
     if (!address || chainId !== 196) {
       setProductsError("Connect the seller wallet on X Layer first.");
       return;
@@ -229,29 +286,89 @@ export default function SellerDashboard() {
       setProductsError("The SureTag registry is not configured.");
       return;
     }
-    if (older && olderProductsCursor === null) return;
+    if (productsLoading) return;
+
     setProductsLoading(true);
     setProductsError("");
     setProductsNotice("");
+    setProductsProgress("Preparing your seller inventory…");
+
     try {
+      const cacheKey = "suretag-seller-products-v2:" + address.toLowerCase();
+      let cache: ProductInventoryCache | null = null;
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as ProductInventoryCache;
+          if (parsed.version === PRODUCT_CACHE_VERSION && Array.isArray(parsed.products)) cache = parsed;
+        }
+      } catch { /* An invalid browser cache is rebuilt from X Layer. */ }
+
+      // Load already verified records immediately, then refresh them from chain events.
+      let merged = new Map<string, RegisteredProduct>();
+      for (const item of cache?.products || []) merged.set(item.hash.toLowerCase(), item);
+
       const metadataResult = await signedRequest(address, "seller-products", "/api/products/list");
       const metadataRows = Array.isArray(metadataResult.products) ? metadataResult.products : [];
       const metadataByHash = new Map<string, any>(
         metadataRows.map((item: any) => [String(item.productHash).toLowerCase(), item])
       );
+      for (const item of metadataRows) {
+        const hash = String(item.productHash).toLowerCase() as Hex;
+        merged.set(hash, {
+          hash,
+          productId: String(item.productId),
+          productName: String(item.productName || "Registered product"),
+          brand: String(item.brand || "Product details not available"),
+          sellerAddress: String(item.sellerAddress),
+          ownerAddress: String(item.ownerAddress),
+          purchasedAt: Number(item.purchasedAt),
+          expiresAt: Number(item.expiresAt),
+          metadataHash: String(item.metadataHash || ""),
+          txHash: String(item.txHash || ""),
+        });
+      }
+      const sortProducts = () => Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
+      setProducts(sortProducts());
+      setProductsLoaded(true);
 
-      const latest = older ? null : await publicClient.getBlockNumber();
-      const toBlock = older ? olderProductsCursor! : latest!;
-      const fromBlock = toBlock > PRODUCT_SCAN_WINDOW ? toBlock - PRODUCT_SCAN_WINDOW + 1n : 0n;
-      const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
-      for (let start = fromBlock; start <= toBlock; start += PRODUCT_LOG_CHUNK) {
-        const end = start + PRODUCT_LOG_CHUNK - 1n > toBlock ? toBlock : start + PRODUCT_LOG_CHUNK - 1n;
-        ranges.push({ fromBlock: start, toBlock: end });
+      const latest = await publicClient.getBlockNumber();
+      let startBlock = cache?.startBlock ? BigInt(cache.startBlock) : null;
+      let nextOlderToBlock = cache?.nextOlderToBlock === null
+        ? null
+        : cache?.nextOlderToBlock ? BigInt(cache.nextOlderToBlock) : latest;
+      let lastScannedBlock = cache?.lastScannedBlock ? BigInt(cache.lastScannedBlock) : null;
+
+      if (startBlock === null) {
+        setProductsProgress("Finding the registry's first block…");
+        startBlock = await findBlockAtTimestamp(PRODUCT_SCAN_START_TIMESTAMP, latest);
       }
 
-      const logs: any[] = [];
-      for (let i = 0; i < ranges.length; i += 5) {
-        const batch = await Promise.all(ranges.slice(i, i + 5).map(range =>
+      const saveCache = (nextOlder: bigint | null, lastScanned: bigint) => {
+        const value: ProductInventoryCache = {
+          version: PRODUCT_CACHE_VERSION,
+          products: sortProducts(),
+          startBlock: startBlock!.toString(),
+          nextOlderToBlock: nextOlder === null ? null : nextOlder.toString(),
+          lastScannedBlock: lastScanned.toString(),
+        };
+        try { localStorage.setItem(cacheKey, JSON.stringify(value)); } catch { /* Cache is optional. */ }
+      };
+
+      const mergeDiscovered = (items: RegisteredProduct[]) => {
+        for (const item of items) merged.set(item.hash.toLowerCase(), item);
+        const sorted = sortProducts();
+        setProducts(sorted);
+        return sorted.length;
+      };
+
+      const scanRange = async (rangeFrom: bigint, rangeTo: bigint) => {
+        const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
+        for (let start = rangeFrom; start <= rangeTo; start += PRODUCT_LOG_CHUNK) {
+          const end = start + PRODUCT_LOG_CHUNK - 1n > rangeTo ? rangeTo : start + PRODUCT_LOG_CHUNK - 1n;
+          ranges.push({ fromBlock: start, toBlock: end });
+        }
+        const logBatches = await mapConcurrent(ranges, PRODUCT_LOG_CONCURRENCY, range =>
           publicClient.getLogs({
             address: REGISTRY_ADDRESS,
             event: WARRANTY_REGISTERED_EVENT,
@@ -259,22 +376,17 @@ export default function SellerDashboard() {
             fromBlock: range.fromBlock,
             toBlock: range.toBlock,
           })
-        ));
-        logs.push(...batch.flat());
-      }
-
-      const uniqueLogs = new Map<string, any>();
-      for (const log of logs) {
-        const hash = String(log.args.productId).toLowerCase();
-        if (!uniqueLogs.has(hash)) uniqueLogs.set(hash, log);
-      }
-      const candidates = Array.from(uniqueLogs.values());
-      const discovered: RegisteredProduct[] = [];
-      for (let i = 0; i < candidates.length; i += 5) {
-        const batch = await Promise.all(candidates.slice(i, i + 5).map(async log => {
+        );
+        const uniqueLogs = new Map<string, any>();
+        for (const log of logBatches.flat()) {
+          const hash = String(log.args.productId).toLowerCase();
+          if (!uniqueLogs.has(hash)) uniqueLogs.set(hash, log);
+        }
+        const candidates = Array.from(uniqueLogs.values());
+        const verified = await mapConcurrent(candidates, 10, async log => {
           const hash = String(log.args.productId) as Hex;
           const warranty: any = await publicClient.readContract({
-            address: REGISTRY_ADDRESS,
+            address: REGISTRY_ADDRESS!,
             abi: WARRANTY_ABI,
             functionName: "getWarranty",
             args: [hash],
@@ -306,25 +418,59 @@ export default function SellerDashboard() {
             metadataHash: String(Array.isArray(warranty) ? warranty[4] : warranty.metadataHash),
             txHash: String(log.transactionHash || saved?.txHash || ""),
           } satisfies RegisteredProduct;
-        }));
-        for (const product of batch) if (product) discovered.push(product);
+        });
+        return verified.filter((product): product is RegisteredProduct => product !== null);
+      };
+
+      // Refresh anything registered after the previous complete scan.
+      if (lastScannedBlock !== null && latest > lastScannedBlock) {
+        let from = lastScannedBlock + 1n;
+        while (from <= latest) {
+          const to = from + PRODUCT_SCAN_WINDOW - 1n > latest ? latest : from + PRODUCT_SCAN_WINDOW - 1n;
+          const found = await scanRange(from, to);
+          const count = mergeDiscovered(found);
+          lastScannedBlock = to;
+          setProductsProgress(`Checking new registrations… ${count} product records loaded.`);
+          saveCache(nextOlderToBlock, lastScannedBlock);
+          from = to + 1n;
+        }
+      } else if (lastScannedBlock === null) {
+        lastScannedBlock = latest;
       }
 
-      setProducts(current => {
-        const merged = new Map<string, RegisteredProduct>();
-        if (older) current.forEach(item => merged.set(item.hash.toLowerCase(), item));
-        discovered.forEach(item => merged.set(item.hash.toLowerCase(), item));
-        return Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
-      });
+      // First visit: automatically walk back through every block since before deployment.
+      // Later visits: resume any incomplete history scan without another manual click.
+      let cursor = nextOlderToBlock;
+      let scannedBlocks = 0n;
+      const totalHistoryBlocks = latest >= startBlock ? latest - startBlock + 1n : 0n;
+      while (cursor !== null && cursor >= startBlock) {
+        const windowTo = cursor;
+        const windowFrom = windowTo - startBlock + 1n > PRODUCT_SCAN_WINDOW
+          ? windowTo - PRODUCT_SCAN_WINDOW + 1n
+          : startBlock;
+        const found = await scanRange(windowFrom, windowTo);
+        const count = mergeDiscovered(found);
+        scannedBlocks += windowTo - windowFrom + 1n;
+        const nextCursor = windowFrom > startBlock ? windowFrom - 1n : null;
+        saveCache(nextCursor, lastScannedBlock);
+        setProductsProgress(
+          `Scanned ${Number(scannedBlocks).toLocaleString()} of ${Number(totalHistoryBlocks).toLocaleString()} historical blocks · ${count} products found`
+        );
+        cursor = nextCursor;
+      }
+
+      // Mark this chain height as the latest fully checked point.
+      saveCache(null, latest);
       setProductsLoaded(true);
-      setOlderProductsCursor(fromBlock > 0n ? fromBlock - 1n : null);
+      setProductsProgress("");
       setProductsNotice(
-        discovered.length
-          ? `Found ${discovered.length} warranty record${discovered.length === 1 ? "" : "s"} registered by this seller wallet.`
-          : "No registrations were found in this X Layer block range."
+        merged.size
+          ? `Found ${merged.size} warranty record${merged.size === 1 ? "" : "s"} registered by this seller wallet. Full registration history checked.`
+          : "No products were registered by this seller wallet in the registry's history."
       );
     } catch (e) {
       setProductsError(e instanceof Error ? e.message : "Could not load registered products. Please retry.");
+      setProductsProgress("The scan stopped. Your saved results are kept; tap Refresh products to resume.");
     } finally {
       setProductsLoading(false);
     }
@@ -401,7 +547,7 @@ export default function SellerDashboard() {
         {activeSection === "products" && <section className="mt-5 panel min-w-0 p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><div className="font-extrabold text-[#244333]">Registered products</div><div className="mt-1 text-[11px] text-[#87958c]">{products.length} product record{products.length === 1 ? "" : "s"} discovered on X Layer</div></div>
-            <button onClick={() => void discoverProducts(false)} disabled={productsLoading || !address || chainId !== 196} className="btn-primary text-xs disabled:opacity-50"><RefreshCw size={14}/>{productsLoading ? "Scanning…" : productsLoaded ? "Refresh products" : "Load products"}</button>
+            <button onClick={() => void discoverProducts()} disabled={productsLoading || !address || chainId !== 196} className="btn-primary text-xs disabled:opacity-50"><RefreshCw size={14}/>{productsLoading ? "Scanning…" : productsLoaded ? "Refresh products" : "Load products"}</button>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
             <div className="relative"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#92a096]"/><input className="field pl-9 text-sm" value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="Search name, brand, product ID or owner"/></div>
@@ -411,8 +557,8 @@ export default function SellerDashboard() {
           </div>
           {productsError && <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{productsError}</div>}
           {productsNotice && <div role="status" className="mt-4 rounded-xl border border-[#d5eadc] bg-[#f0faf3] px-4 py-3 text-xs text-[#226746]">{productsNotice}</div>}
+          {productsLoading && <div role="status" aria-live="polite" className="mt-4 flex items-center gap-2 rounded-xl bg-[#f5f8f5] px-4 py-3 text-xs text-[#60796b]"><LoaderCircle size={15} className="animate-spin shrink-0"/><span>{productsProgress || "Scanning X Layer registrations…"}</span></div>}
           {!address && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center text-sm text-[#7d8d83]">Connect the seller wallet to view products registered by it.</div>}
-          {address && productsLoading && <div className="flex items-center justify-center gap-2 py-10 text-sm text-[#819087]"><LoaderCircle size={17} className="animate-spin"/> Scanning X Layer registrations…</div>}
           {address && !productsLoading && productsLoaded && products.length === 0 && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center"><PackageCheck size={25} className="mx-auto text-[#9aa99f]"/><div className="mt-2 text-sm font-bold text-[#486452]">No products found in this scan</div><p className="mt-1 text-xs leading-5 text-[#87958c]">Try searching older registrations or check that this is the seller wallet used when the products were registered.</p></div>}
           {address && !productsLoading && products.length > 0 && visibleProducts.length === 0 && <div className="py-8 text-center text-sm text-[#87958c]">No products match this search or filter.</div>}
           <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -433,7 +579,7 @@ export default function SellerDashboard() {
               </article>;
             })}
           </div>
-          {olderProductsCursor !== null && productsLoaded && <button type="button" onClick={() => void discoverProducts(true)} disabled={productsLoading} className="mt-4 w-full rounded-lg border border-[#dce8df] px-3 py-3 text-xs font-bold text-[#42634f] disabled:opacity-50">{productsLoading ? "Scanning…" : "Search older registrations"}</button>}
+
           <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[10px] leading-5 text-[#819087]"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-[#278257]"/> Products are discovered from X Layer warranty registration events and checked against the live registry. Inventory scanning is read-only and does not spend gas.</div>
         </section>}
 
