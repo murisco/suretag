@@ -147,7 +147,7 @@ const statuses: ClaimStatus[] = ["New", "Under review", "Approved", "Rejected"];
 const shortAddress = (address: string) => address ? address.slice(0, 7) + "…" + address.slice(-5) : "";
 
 async function signedRequest(address: Address, action: string, endpoint: string, extra: Record<string, unknown> = {}) {
-  if (!window.ethereum) throw new Error("Open SureTag inside your wallet browser to access seller claims.");
+  if (!window.ethereum) throw new Error("Open SureTag inside your wallet browser to access your private workspace.");
   const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum as any) });
   const chainId = await wallet.getChainId();
   if (chainId !== 196) throw new Error("Switch your wallet to X Layer (chain ID 196).");
@@ -182,11 +182,19 @@ function statusStyle(status: ClaimStatus) {
   return "bg-[#edf3ef] text-[#496858]";
 }
 
-export default function SellerDashboard() {
+export default function MySureTagDashboard() {
   const [address, setAddress] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
   const [claims, setClaims] = useState<Claim[]>([]);
-  const [activeSection, setActiveSection] = useState<"products" | "claims">("products");
+  const [submittedClaims, setSubmittedClaims] = useState<Claim[]>([]);
+  const [submittedClaimsLoading, setSubmittedClaimsLoading] = useState(false);
+  const [submittedClaimsLoaded, setSubmittedClaimsLoaded] = useState(false);
+  const [submittedClaimsError, setSubmittedClaimsError] = useState("");
+  const [ownedProducts, setOwnedProducts] = useState<RegisteredProduct[]>([]);
+  const [ownedProductsLoading, setOwnedProductsLoading] = useState(false);
+  const [ownedProductsLoaded, setOwnedProductsLoaded] = useState(false);
+  const [ownedProductsError, setOwnedProductsError] = useState("");
+  const [activeSection, setActiveSection] = useState<"owned" | "registered" | "submitted" | "received">("owned");
   const [products, setProducts] = useState<RegisteredProduct[]>([]);
   const [productsLoaded, setProductsLoaded] = useState(false);
   const [productsLoading, setProductsLoading] = useState(false);
@@ -244,7 +252,7 @@ export default function SellerDashboard() {
       }
       setAddress(accounts[0] || null);
       setChainId(chain);
-      if (accounts[0]) setNotice("Seller wallet connected. Sign the next message to open your private claims inbox.");
+      if (accounts[0]) setNotice("Wallet connected. Your access is determined separately for each warranty.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Wallet connection was cancelled.");
     }
@@ -264,6 +272,51 @@ export default function SellerDashboard() {
     }
   }, [address]);
 
+  async function loadOwnedProducts() {
+    if (!address || chainId !== 196 || ownedProductsLoading) return;
+    setOwnedProductsLoading(true);
+    setOwnedProductsError("");
+    try {
+      const result = await signedRequest(address, "buyer-products", "/api/products/owned");
+      const rows = Array.isArray(result.products) ? result.products : [];
+      const products = rows
+        .filter((row: any) => String(row.ownerAddress || "").toLowerCase() === address.toLowerCase())
+        .map((row: any): RegisteredProduct => ({
+          hash: String(row.productHash) as Hex,
+          productId: String(row.productId || row.productHash),
+          productName: String(row.productName || "Registered product"),
+          brand: String(row.brand || "Product details not available"),
+          sellerAddress: String(row.sellerAddress || ""),
+          ownerAddress: String(row.ownerAddress || address),
+          purchasedAt: Number(row.purchasedAt),
+          expiresAt: Number(row.expiresAt),
+          metadataHash: String(row.metadataHash || ""),
+          txHash: String(row.txHash || ""),
+        }));
+      setOwnedProducts(products);
+      setOwnedProductsLoaded(true);
+    } catch (e) {
+      setOwnedProductsError(e instanceof Error ? e.message : "Could not load warranties owned by this wallet.");
+    } finally {
+      setOwnedProductsLoading(false);
+    }
+  }
+
+  async function loadSubmittedClaims() {
+    if (!address || chainId !== 196 || submittedClaimsLoading) return;
+    setSubmittedClaimsLoading(true);
+    setSubmittedClaimsError("");
+    try {
+      const result = await signedRequest(address, "buyer-claims", "/api/claims/mine");
+      setSubmittedClaims((Array.isArray(result.claims) ? result.claims : []) as Claim[]);
+      setSubmittedClaimsLoaded(true);
+    } catch (e) {
+      setSubmittedClaimsError(e instanceof Error ? e.message : "Could not load claims submitted by this wallet.");
+    } finally {
+      setSubmittedClaimsLoading(false);
+    }
+  }
+
   useEffect(() => {
     if (address && chainId === 196) void refresh();
     else { setClaims([]); setSelectedId(null); }
@@ -275,11 +328,17 @@ export default function SellerDashboard() {
     setProductsError("");
     setProductsNotice("");
     setProductsProgress("");
+    setOwnedProducts([]);
+    setOwnedProductsLoaded(false);
+    setOwnedProductsError("");
+    setSubmittedClaims([]);
+    setSubmittedClaimsLoaded(false);
+    setSubmittedClaimsError("");
   }, [address, chainId]);
 
   async function discoverProducts() {
     if (!address || chainId !== 196) {
-      setProductsError("Connect the seller wallet on X Layer first.");
+      setProductsError("Connect your wallet on X Layer first.");
       return;
     }
     if (!REGISTRY_ADDRESS) {
@@ -524,14 +583,14 @@ export default function SellerDashboard() {
       <div className="container-shell pt-8 sm:pt-12">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
-            <div className="eyebrow">Merchant workspace</div>
-            <h1 className="mt-2 text-3xl font-black tracking-[-.05em] text-[#173327] sm:text-4xl">Seller workspace</h1>
-            <p className="mt-2 max-w-[560px] text-sm leading-6 text-[#718078]">Manage warranties registered by your wallet and review customer complaints.</p>
+            <div className="eyebrow">One wallet · Every role</div>
+            <h1 className="mt-2 text-3xl font-black tracking-[-.05em] text-[#173327] sm:text-4xl">My SureTag</h1>
+            <p className="mt-2 max-w-[620px] text-sm leading-6 text-[#718078]">Your warranties, registered products and claims in one place. You can be a buyer and a seller at the same time.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {address && <span className="rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#41614f]">{shortAddress(address)}</span>}
-            <button onClick={connect} className="btn-secondary text-sm"><Wallet size={15}/>{address ? "Switch wallet" : "Connect seller wallet"}</button>
-            {address && <button onClick={() => void refresh()} disabled={loading || chainId !== 196} className="btn-primary text-sm disabled:opacity-50"><RefreshCw size={15}/>{loading ? "Loading…" : "Refresh inbox"}</button>}
+            <button onClick={connect} className="btn-secondary text-sm"><Wallet size={15}/>{address ? "Switch wallet" : "Connect wallet"}</button>
+            {address && <button onClick={() => void refresh()} disabled={loading || chainId !== 196} className="btn-primary text-sm disabled:opacity-50"><RefreshCw size={15}/>{loading ? "Loading…" : "Refresh claims received"}</button>}
           </div>
         </div>
 
@@ -540,11 +599,58 @@ export default function SellerDashboard() {
         {notice && <div role="status" className="mt-5 rounded-xl border border-[#d5eadc] bg-[#f0faf3] px-4 py-3 text-sm text-[#226746]">{notice}</div>}
 
         <div className="mt-7 flex flex-wrap gap-2">
-          <button onClick={() => setActiveSection("products")} className={"rounded-xl px-4 py-2.5 text-xs font-extrabold " + (activeSection === "products" ? "bg-[#126744] text-white" : "bg-white text-[#567061] border border-[#e1e9e3]")}>Registered products</button>
-          <button onClick={() => setActiveSection("claims")} className={"rounded-xl px-4 py-2.5 text-xs font-extrabold " + (activeSection === "claims" ? "bg-[#126744] text-white" : "bg-white text-[#567061] border border-[#e1e9e3]")}>Claims inbox</button>
+          {([
+            ["owned", "My Warranties"],
+            ["registered", "Products I Registered"],
+            ["submitted", "Claims I Submitted"],
+            ["received", "Claims Received"],
+          ] as const).map(([section, label]) => (
+            <button key={section} onClick={() => setActiveSection(section)} className={"rounded-xl px-4 py-2.5 text-xs font-extrabold " + (activeSection === section ? "bg-[#126744] text-white" : "border border-[#e1e9e3] bg-white text-[#567061]")}>{label}</button>
+          ))}
+        </div>
+        <div className="mt-3 rounded-xl border border-[#e3ebe5] bg-white px-4 py-3 text-[11px] leading-5 text-[#718078]">
+          Your wallet has no permanent buyer or seller role. SureTag grants owner access when it matches a product's on-chain owner, and seller access when it matches that product's on-chain seller.
         </div>
 
-        {activeSection === "products" && <section className="mt-5 panel min-w-0 p-4 sm:p-6">
+        {activeSection === "owned" && <section className="mt-5 panel min-w-0 p-4 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div><div className="font-extrabold text-[#244333]">My Warranties</div><div className="mt-1 text-[11px] text-[#87958c]">Products where this wallet is the registered owner · {ownedProducts.length} found</div></div>
+            <button onClick={() => void loadOwnedProducts()} disabled={ownedProductsLoading || !address || chainId !== 196} className="btn-primary text-xs disabled:opacity-50"><RefreshCw size={14}/>{ownedProductsLoading ? "Loading…" : ownedProductsLoaded ? "Refresh warranties" : "Load my warranties"}</button>
+          </div>
+          {ownedProductsError && <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{ownedProductsError}</div>}
+          {!address && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center text-sm text-[#7d8d83]">Connect your wallet to view warranties assigned to it.</div>}
+          {address && chainId !== 196 && <div className="mt-5 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">Switch to X Layer (chain ID 196) to load your warranties.</div>}
+          {ownedProductsLoading && <div className="mt-4 flex items-center gap-2 rounded-xl bg-[#f5f8f5] px-4 py-3 text-xs text-[#60796b]"><LoaderCircle size={15} className="animate-spin"/> Loading warranties assigned to this wallet…</div>}
+          {ownedProductsLoaded && ownedProducts.length === 0 && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center"><PackageCheck size={25} className="mx-auto text-[#9aa99f]"/><div className="mt-2 text-sm font-bold text-[#486452]">No saved warranties found</div><p className="mt-1 text-xs leading-5 text-[#87958c]">Only products registered to this wallet appear here. Older records that predate seller metadata syncing may need to be recovered from the on-chain warranty finder.</p><a href="/#lookup" className="mt-3 inline-flex text-xs font-bold text-[#187b50] underline">Open warranty finder</a></div>}
+          {ownedProducts.length > 0 && <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {ownedProducts.map(product => {
+              const active = product.expiresAt * 1000 >= Date.now();
+              return <article key={product.hash} className="rounded-xl border border-[#e4ece6] bg-white p-4">
+                <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-sm font-extrabold text-[#294535]">{product.productName}</div><div className="mt-1 truncate text-[11px] text-[#7c8c82]">{product.brand}</div><div className="mono mt-2 break-all text-[10px] text-[#728479]">{product.productId}</div></div><span className={"shrink-0 rounded-full px-2 py-1 text-[9px] font-extrabold " + (active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{active ? "ACTIVE" : "EXPIRED"}</span></div>
+                <div className="mt-4 grid grid-cols-2 gap-3 text-[10px]"><div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Purchase date</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.purchasedAt * 1000).toLocaleDateString()}</div></div><div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Warranty expiry</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.expiresAt * 1000).toLocaleDateString()}</div></div><div className="col-span-2 rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Registered by seller</div><div className="mono mt-1 font-bold text-[#314b3b]">{shortAddress(product.sellerAddress)}</div></div></div>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><a href={"/?product=" + encodeURIComponent(product.productId)} className="text-[10px] font-extrabold text-[#187b50]">View warranty <ArrowRight size={12}/></a>{product.txHash && <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + product.txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[10px] font-bold text-[#187b50]">Registration transaction <ExternalLink size={11}/></a>}</div>
+              </article>;
+            })}
+          </div>}
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[10px] leading-5 text-[#819087]"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-[#278257]"/> Only products where your wallet is recorded as owner are shown. A wallet may also be a seller for other products.</div>
+        </section>}
+
+        {activeSection === "submitted" && <section className="mt-5 panel min-w-0 p-4 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-extrabold text-[#244333]">Claims I Submitted</div><div className="mt-1 text-[11px] text-[#87958c]">{submittedClaims.length} claim{submittedClaims.length === 1 ? "" : "s"} sent by this wallet</div></div><button onClick={() => void loadSubmittedClaims()} disabled={submittedClaimsLoading || !address || chainId !== 196} className="btn-primary text-xs disabled:opacity-50"><RefreshCw size={14}/>{submittedClaimsLoading ? "Loading…" : submittedClaimsLoaded ? "Refresh my claims" : "Load my claims"}</button></div>
+          {submittedClaimsError && <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{submittedClaimsError}</div>}
+          {submittedClaimsLoading && <div className="mt-4 flex items-center gap-2 text-xs text-[#718578]"><LoaderCircle size={15} className="animate-spin"/> Loading claims submitted by this wallet…</div>}
+          {!address && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-5 text-center text-sm text-[#7d8d83]">Connect your wallet to view claims submitted by it.</div>}
+          {submittedClaimsLoaded && submittedClaims.length === 0 && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center text-sm text-[#718578]">No saved claims have been submitted by this wallet yet.</div>}
+          <div className="mt-4 space-y-3">{submittedClaims.map(claim => <article key={claim.id} className="rounded-xl border border-[#e4ece6] bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="text-sm font-extrabold text-[#294535]">{claim.productName}</div><div className="mono mt-1 text-[10px] text-[#7c8c82]">{claim.productId}</div></div><span className={"rounded-full px-2 py-1 text-[9px] font-bold " + statusStyle(claim.status)}>{claim.status}</span></div>
+            <p className="mt-3 whitespace-pre-wrap break-words text-xs leading-5 text-[#53685b]">{claim.complaint}</p>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#87958c]"><span>Submitted {new Date(claim.submittedAt).toLocaleString()}</span><span>{claim.onchainApproved ? "TapeOut: eligible" : "TapeOut: not eligible"}</span></div>
+            <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + claim.txHash} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold text-[#187b50]">View transaction <ExternalLink size={11}/></a>
+          </article>)}</div>
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[10px] leading-5 text-[#819087]"><LockKeyhole size={14} className="mt-0.5 shrink-0 text-[#278257]"/> Only claims submitted by the connected wallet are returned.</div>
+        </section>}
+
+        {activeSection === "registered" && <section className="mt-5 panel min-w-0 p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div><div className="font-extrabold text-[#244333]">Registered products</div><div className="mt-1 text-[11px] text-[#87958c]">{products.length} product record{products.length === 1 ? "" : "s"} discovered on X Layer</div></div>
             <button onClick={() => void discoverProducts()} disabled={productsLoading || !address || chainId !== 196} className="btn-primary text-xs disabled:opacity-50"><RefreshCw size={14}/>{productsLoading ? "Scanning…" : productsLoaded ? "Refresh products" : "Load products"}</button>
@@ -558,7 +664,7 @@ export default function SellerDashboard() {
           {productsError && <div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{productsError}</div>}
           {productsNotice && <div role="status" className="mt-4 rounded-xl border border-[#d5eadc] bg-[#f0faf3] px-4 py-3 text-xs text-[#226746]">{productsNotice}</div>}
           {productsLoading && <div role="status" aria-live="polite" className="mt-4 flex items-center gap-2 rounded-xl bg-[#f5f8f5] px-4 py-3 text-xs text-[#60796b]"><LoaderCircle size={15} className="animate-spin shrink-0"/><span>{productsProgress || "Scanning X Layer registrations…"}</span></div>}
-          {!address && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center text-sm text-[#7d8d83]">Connect the seller wallet to view products registered by it.</div>}
+          {!address && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center text-sm text-[#7d8d83]">Connect your wallet to view products registered by it.</div>}
           {address && !productsLoading && productsLoaded && products.length === 0 && <div className="mt-5 rounded-xl bg-[#f5f8f5] p-6 text-center"><PackageCheck size={25} className="mx-auto text-[#9aa99f]"/><div className="mt-2 text-sm font-bold text-[#486452]">No products found in this scan</div><p className="mt-1 text-xs leading-5 text-[#87958c]">Try searching older registrations or check that this is the seller wallet used when the products were registered.</p></div>}
           {address && !productsLoading && products.length > 0 && visibleProducts.length === 0 && <div className="py-8 text-center text-sm text-[#87958c]">No products match this search or filter.</div>}
           <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -580,10 +686,10 @@ export default function SellerDashboard() {
             })}
           </div>
 
-          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[10px] leading-5 text-[#819087]"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-[#278257]"/> Products are discovered from X Layer warranty registration events and checked against the live registry. Inventory scanning is read-only and does not spend gas.</div>
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[10px] leading-5 text-[#819087]"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-[#278257]"/> Products are discovered from X Layer registration events where this wallet is the indexed seller. Inventory scanning is read-only and does not spend gas.</div>
         </section>}
 
-        {activeSection === "claims" && <div className="mt-5 grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
+        {activeSection === "received" && <div className="mt-5 grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
           <section className="panel min-w-0 p-4 sm:p-5">
             <div className="flex items-center justify-between gap-3">
               <div><div className="font-extrabold text-[#244333]">Claims inbox</div><div className="mt-1 text-[11px] text-[#87958c]">{claims.length} stored complaint{claims.length === 1 ? "" : "s"}</div></div>
@@ -597,9 +703,9 @@ export default function SellerDashboard() {
               {(["All", ...statuses] as const).map(value => <button key={value} onClick={() => setFilter(value)} className={"rounded-full px-3 py-1.5 text-[10px] font-bold " + (filter === value ? "bg-[#126744] text-white" : "bg-[#eef4ef] text-[#567061]")}>{value}</button>)}
             </div>
             <div className="mt-4 space-y-2">
-              {!address && <div className="rounded-xl bg-[#f5f8f5] p-5 text-center text-sm text-[#7d8d83]">Connect the seller wallet to open its private inbox.</div>}
+              {!address && <div className="rounded-xl bg-[#f5f8f5] p-5 text-center text-sm text-[#7d8d83]">Connect your wallet to view claims received for products registered by it.</div>}
               {address && loading && <div className="flex items-center justify-center gap-2 py-8 text-sm text-[#819087]"><LoaderCircle size={16} className="animate-spin"/> Loading claims…</div>}
-              {address && !loading && claims.length === 0 && <div className="rounded-xl bg-[#f5f8f5] p-5 text-center"><Inbox size={24} className="mx-auto text-[#9aa99f]"/><div className="mt-2 text-sm font-bold text-[#486452]">No complaints yet</div><p className="mt-1 text-xs leading-5 text-[#87958c]">New customer complaints will appear here once they're submitted and securely delivered.</p></div>}
+              {address && !loading && claims.length === 0 && <div className="rounded-xl bg-[#f5f8f5] p-5 text-center"><Inbox size={24} className="mx-auto text-[#9aa99f]"/><div className="mt-2 text-sm font-bold text-[#486452]">No complaints yet</div><p className="mt-1 text-xs leading-5 text-[#87958c]">New complaints for products registered by this wallet appear here after secure delivery.</p></div>}
               {address && !loading && claims.length > 0 && visibleClaims.length === 0 && <div className="py-8 text-center text-sm text-[#87958c]">No claims match this filter.</div>}
               {visibleClaims.map(claim => <button key={claim.id} onClick={() => setSelectedId(claim.id)} className={"block w-full rounded-xl border p-3 text-left transition " + (selectedId === claim.id ? "border-[#a9d9bb] bg-[#f3faf5]" : "border-[#e8eee9] bg-white hover:border-[#cbdccf]")}>
                 <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-sm font-extrabold text-[#294535]">{claim.productName}</div><div className="mt-1 font-mono text-[10px] text-[#809087]">{claim.productId}</div></div><span className={"shrink-0 rounded-full px-2 py-1 text-[9px] font-bold " + statusStyle(claim.status)}>{claim.status}</span></div>
@@ -632,7 +738,7 @@ export default function SellerDashboard() {
                 <p className="mt-3 text-[10px] leading-4 text-[#75877c]">Eligibility is an automated warranty check, not your final repair, refund or replacement decision.</p>
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                <div><div className="text-[10px] text-[#8a9890]">Seller review status</div><select className="field mt-1 min-w-[180px] text-sm" value={selected.status} disabled={updating} onChange={e => void changeStatus(selected, e.target.value as ClaimStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select></div>
+                <div><div className="text-[10px] text-[#8a9890]">Your seller review status</div><select className="field mt-1 min-w-[180px] text-sm" value={selected.status} disabled={updating} onChange={e => void changeStatus(selected, e.target.value as ClaimStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select></div>
                 <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + selected.txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-[#187b50]">View transaction <ExternalLink size={13}/></a>
               </div>
               <div className="mt-3 text-[10px] text-[#a0aaa4]">Evidence fingerprint: <span className="mono break-all">{selected.evidenceHash}</span></div>
@@ -641,7 +747,7 @@ export default function SellerDashboard() {
         </div>
         }
 
-        {activeSection === "claims" && <div className="mt-5 flex items-start gap-2 rounded-xl border border-[#e3ebe5] bg-white px-4 py-3 text-[11px] leading-5 text-[#819087]"><LockKeyhole size={15} className="mt-0.5 shrink-0 text-[#278257]"/> Complaint text is encrypted in storage. Only the seller wallet recorded on the warranty can open this inbox. The blockchain keeps the complaint fingerprint and eligibility decision, not the complaint text.</div>}
+        {activeSection === "received" && <div className="mt-5 flex items-start gap-2 rounded-xl border border-[#e3ebe5] bg-white px-4 py-3 text-[11px] leading-5 text-[#819087]"><LockKeyhole size={15} className="mt-0.5 shrink-0 text-[#278257]"/> Complaint text is encrypted in storage. Only the wallet recorded as seller for the product can open its received claim. The blockchain keeps the complaint fingerprint and eligibility decision, not the complaint text.</div>}
       </div>
     </main>
   );
