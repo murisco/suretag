@@ -641,83 +641,89 @@ export default function SureTagApp() {
         return sorted.length;
       };
 
-      const scanWindow = async (fromBlock: bigint, toBlock: bigint): Promise<ProductRecord[]> => {
-        const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
+      const scanWindow = async (fromBlock: bigint, toBlock: bigint): Promise<void> => {
+        const totalRequests = Number((toBlock - fromBlock) / WARRANTY_LOG_CHUNK + 1n);
+        let completedRequests = 0;
+
+        // Process, verify and checkpoint every 100-block request before moving
+        // on. If the RPC throttles or the tab closes, the next run resumes at
+        // the first block that has not been fully checked.
         for (let start = fromBlock; start <= toBlock; start += WARRANTY_LOG_CHUNK) {
           const end = start + WARRANTY_LOG_CHUNK - 1n > toBlock ? toBlock : start + WARRANTY_LOG_CHUNK - 1n;
-          ranges.push({ fromBlock: start, toBlock: end });
-        }
-
-        const logs: any[] = [];
-        // Send log requests one at a time with a small gap. X Layer's public
-        // RPC rate-limits bursts even when every query stays within 100 blocks.
-        for (let index = 0; index < ranges.length; index++) {
-          const range = ranges[index];
           const batch = await withRpcBackoff(
-            `log request ${index + 1}/${ranges.length}`,
+            `blocks ${start.toString()}–${end.toString()}`,
             () => warrantyScanClient.getLogs({
               address: REGISTRY_ADDRESS!,
               event: WARRANTY_REGISTERED_EVENT,
               args: { owner: ownerAddress },
-              fromBlock: range.fromBlock,
-              toBlock: range.toBlock,
+              fromBlock: start,
+              toBlock: end,
             }),
             message => setWarrantySearchProgress(message),
           );
-          logs.push(...batch);
+
+          const uniqueHashes = Array.from(new Set(
+            batch.map(log => String(log.args.productId).toLowerCase())
+          )).map(value => value as Hex);
+
+          const verified = await mapWarrantyWork<Hex, ProductRecord | null>(
+            uniqueHashes,
+            1,
+            async hash => {
+              const warranty: any = await withRpcBackoff(
+                "verifying a warranty",
+                () => warrantyScanClient.readContract({
+                  address: REGISTRY_ADDRESS!,
+                  abi: REGISTRY_ABI,
+                  functionName: "getWarranty",
+                  args: [hash],
+                }),
+                message => setWarrantySearchProgress(message),
+              );
+              const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
+              const owner = String(Array.isArray(warranty) ? warranty[1] : warranty.owner || "");
+              if (!exists || owner.toLowerCase() !== ownerAddress.toLowerCase()) return null;
+
+              const decoded = decodeProductId(hash);
+              const readableId = /^STG-[A-Z0-9-]{4,40}$/.test(decoded);
+              const serial = readableId ? decoded : hash;
+              let meta: { name?: string; brand?: string } = {};
+              if (readableId) {
+                try {
+                  const saved = localStorage.getItem("suretag-meta-" + serial);
+                  if (saved) meta = JSON.parse(saved);
+                } catch {
+                  // Names and brands are optional off-chain metadata.
+                }
+              }
+              return {
+                serial,
+                hash,
+                name: meta.name || "Registered product",
+                brand: meta.brand || (readableId ? "Product metadata hidden" : "Legacy on-chain reference"),
+                seller: String(Array.isArray(warranty) ? warranty[0] : warranty.seller),
+                owner,
+                purchasedAt: Number(Array.isArray(warranty) ? warranty[2] : warranty.purchasedAt),
+                expiresAt: Number(Array.isArray(warranty) ? warranty[3] : warranty.expiresAt),
+                metadataHash: (Array.isArray(warranty) ? warranty[4] : warranty.metadataHash) as Hex,
+                exists: true,
+                demo: false,
+              } satisfies ProductRecord;
+            },
+          );
+          const foundCount = addRecords(verified);
+
+          completedRequests += 1;
+          const nextAfterThisRequest = end + 1n;
+          const isLastRange = end === toBlock;
+          // Persist records and cursor after every fully verified range.
+          saveCache(isLastRange ? toBlock + 1n : nextAfterThisRequest, end);
           setWarrantySearchProgress(
-            `Checking blocks ${fromBlock.toString()}–${toBlock.toString()} · ${index + 1} of ${ranges.length} requests · ${records.size} found`
+            `Checking blocks ${fromBlock.toString()}–${toBlock.toString()} · ${completedRequests} of ${totalRequests} requests · ${foundCount} found`
           );
-          if (index < ranges.length - 1) await waitForRpc(250);
+
+          if (!isLastRange) await waitForRpc(350);
         }
-
-        const uniqueHashes = Array.from(new Set(
-          logs.map(log => String(log.args.productId).toLowerCase())
-        )).map(value => value as Hex);
-
-        const verified = await mapWarrantyWork<Hex, ProductRecord | null>(uniqueHashes, WARRANTY_SCAN_CONCURRENCY, async hash => {
-          const warranty: any = await withRpcBackoff(
-            "verifying a warranty",
-            () => warrantyScanClient.readContract({
-              address: REGISTRY_ADDRESS!,
-              abi: REGISTRY_ABI,
-              functionName: "getWarranty",
-              args: [hash],
-            }),
-            message => setWarrantySearchProgress(message),
-          );
-          const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
-          const owner = String(Array.isArray(warranty) ? warranty[1] : warranty.owner || "");
-          if (!exists || owner.toLowerCase() !== ownerAddress.toLowerCase()) return null;
-
-          const decoded = decodeProductId(hash);
-          const readableId = /^STG-[A-Z0-9-]{4,40}$/.test(decoded);
-          const serial = readableId ? decoded : hash;
-          let meta: { name?: string; brand?: string } = {};
-          if (readableId) {
-            try {
-              const saved = localStorage.getItem("suretag-meta-" + serial);
-              if (saved) meta = JSON.parse(saved);
-            } catch {
-              // Names and brands are optional off-chain metadata.
-            }
-          }
-          return {
-            serial,
-            hash,
-            name: meta.name || "Registered product",
-            brand: meta.brand || (readableId ? "Product metadata hidden" : "Legacy on-chain reference"),
-            seller: String(Array.isArray(warranty) ? warranty[0] : warranty.seller),
-            owner,
-            purchasedAt: Number(Array.isArray(warranty) ? warranty[2] : warranty.purchasedAt),
-            expiresAt: Number(Array.isArray(warranty) ? warranty[3] : warranty.expiresAt),
-            metadataHash: (Array.isArray(warranty) ? warranty[4] : warranty.metadataHash) as Hex,
-            exists: true,
-            demo: false,
-          } satisfies ProductRecord;
-        });
-
-        return verified.filter((item): item is ProductRecord => item !== null);
       };
 
       const totalBlocks = latestBlock >= startBlock ? latestBlock - startBlock + 1n : 0n;
@@ -733,13 +739,12 @@ export default function SureTagApp() {
           `Scanning X Layer history · ${Number(nextBlock - startBlock + 1n).toLocaleString()} of ${Number(totalBlocks).toLocaleString()} blocks checked · ${records.size} found`
         );
 
-        const discovered = await scanWindow(nextBlock, windowEnd);
-        const foundCount = addRecords(discovered);
+        await scanWindow(nextBlock, windowEnd);
         lastScannedBlock = windowEnd;
         nextBlock = windowEnd + 1n;
         saveCache(nextBlock <= latestBlock ? nextBlock : null, lastScannedBlock);
         setWarrantySearchProgress(
-          `Scanned ${Number(lastScannedBlock - startBlock + 1n).toLocaleString()} of ${Number(totalBlocks).toLocaleString()} blocks · ${foundCount} warranty record${foundCount === 1 ? "" : "s"} found`
+          `Scanned ${Number(lastScannedBlock - startBlock + 1n).toLocaleString()} of ${Number(totalBlocks).toLocaleString()} blocks · ${records.size} warranty record${records.size === 1 ? "" : "s"} found`
         );
       }
 
