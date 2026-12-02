@@ -82,7 +82,8 @@ const WARRANTY_REGISTERED_EVENT = {
 } as const;
 
 const WARRANTY_SEARCH_WINDOW = 500_000n;
-const WARRANTY_LOG_CHUNK = 10_000n;
+// X Layer public RPC rejects eth_getLogs ranges greater than 100 blocks.
+const WARRANTY_LOG_CHUNK = 100n;
 
 const publicClient = createPublicClient({ chain: X_LAYER, transport: http() });
 
@@ -499,9 +500,10 @@ export default function SureTagApp() {
       }
 
       const logs: any[] = [];
-      // Keep requests bounded to avoid overwhelming the public X Layer RPC.
-      for (let i = 0; i < ranges.length; i += 5) {
-        const batch = await Promise.all(ranges.slice(i, i + 5).map(range =>
+      // Each request stays within X Layer's 100-block limit. Run a small
+      // bounded batch in parallel to keep the customer lookup reasonably quick.
+      for (let i = 0; i < ranges.length; i += 10) {
+        const batch = await Promise.all(ranges.slice(i, i + 10).map(range =>
           publicClient.getLogs({
             address: REGISTRY_ADDRESS!,
             event: WARRANTY_REGISTERED_EVENT,
