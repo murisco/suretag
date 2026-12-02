@@ -183,6 +183,7 @@ type ProductRecord = {
   serial: string; hash: Hex; name: string; brand: string; seller: string; owner: string;
   purchasedAt: number; expiresAt: number; metadataHash: Hex; exists: boolean; demo: boolean;
 };
+type BuyerProduct = ProductRecord & { txHash: string };
 type CircuitCheck = { both: string; one: string; healthy: boolean; checkedAt: string };
 type ClaimResult = { approved: boolean; healthy: boolean; inputMask: number; output: string; txHash?: string; demo: boolean };
 type PendingComplaint = {
@@ -248,6 +249,11 @@ export default function SureTagApp() {
   const [activeTab, setActiveTab] = useState<"customer" | "merchant">("customer");
   const [menuOpen, setMenuOpen] = useState(false);
   const [myWarranties, setMyWarranties] = useState<ProductRecord[]>([]);
+  const [buyerProducts, setBuyerProducts] = useState<BuyerProduct[]>([]);
+  const [buyerProductsBusy, setBuyerProductsBusy] = useState(false);
+  const [buyerProductsLoaded, setBuyerProductsLoaded] = useState(false);
+  const [buyerProductsError, setBuyerProductsError] = useState("");
+  const [buyerProductsMessage, setBuyerProductsMessage] = useState("");
   const [warrantySearchBusy, setWarrantySearchBusy] = useState(false);
   const [warrantySearchMessage, setWarrantySearchMessage] = useState("");
   const [warrantySearchError, setWarrantySearchError] = useState("");
@@ -304,6 +310,10 @@ export default function SureTagApp() {
 
   useEffect(() => {
     setMyWarranties([]);
+    setBuyerProducts([]);
+    setBuyerProductsLoaded(false);
+    setBuyerProductsError("");
+    setBuyerProductsMessage("");
     setWarrantySearchProgress("");
     setWarrantySearchMessage("");
     setWarrantySearchError("");
@@ -766,6 +776,74 @@ export default function SureTagApp() {
     }
   }
 
+  async function loadBuyerProducts() {
+    setBuyerProductsError("");
+    setBuyerProductsMessage("");
+    if (!registryConfigured) {
+      setBuyerProductsError("My Products requires the live X Layer registry.");
+      return;
+    }
+    if (buyerProductsBusy) return;
+
+    setBuyerProductsBusy(true);
+    try {
+      const { wallet, account } = await getWalletClient();
+      const challengeResponse = await fetch("/api/claims/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: account, action: "buyer-products" }),
+      });
+      const challenge = await challengeResponse.json();
+      if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare buyer wallet authorization.");
+
+      const signature = await wallet.signMessage({ account, message: challenge.message });
+      const response = await fetch("/api/products/owned", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          address: account,
+          nonce: challenge.nonce,
+          message: challenge.message,
+          signature,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not load products registered to this wallet.");
+
+      const rows = Array.isArray(result.products) ? result.products : [];
+      const products: BuyerProduct[] = rows
+        .filter((row: any) => typeof row.productHash === "string" &&
+          typeof row.ownerAddress === "string" &&
+          row.ownerAddress.toLowerCase() === account.toLowerCase())
+        .map((row: any) => ({
+          serial: String(row.productId || row.productHash),
+          hash: String(row.productHash) as Hex,
+          name: String(row.productName || "Registered product"),
+          brand: String(row.brand || "Product details not available"),
+          seller: String(row.sellerAddress || ""),
+          owner: String(row.ownerAddress || account),
+          purchasedAt: Number(row.purchasedAt),
+          expiresAt: Number(row.expiresAt),
+          metadataHash: String(row.metadataHash || "0x") as Hex,
+          exists: true,
+          demo: false,
+          txHash: String(row.txHash || ""),
+        }));
+
+      setBuyerProducts(products);
+      setBuyerProductsLoaded(true);
+      setBuyerProductsMessage(
+        products.length
+          ? `Loaded ${products.length} product record${products.length === 1 ? "" : "s"} registered to this wallet.`
+          : "No saved product details were found for this wallet yet. Use Find My Warranties above to search older on-chain records."
+      );
+    } catch (e) {
+      setBuyerProductsError(e instanceof Error ? e.message : "Could not load your products. Please try again.");
+    } finally {
+      setBuyerProductsBusy(false);
+    }
+  }
+
   async function submitClaim(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); setClaimError(""); setClaimDeliveryError(""); setNotice(""); setBusy(true); setClaimResult(null);
     if (!record) { setBusy(false); setClaimError("Look up a product before submitting a claim."); return; }
@@ -841,6 +919,15 @@ export default function SureTagApp() {
   const activeDays = record ? daysLeft(record.expiresAt) : 0;
   const isActive = record ? Math.floor(Date.now() / 1000) <= record.expiresAt : false;
   const productLabel = record?.name || "No product selected";
+  const buyerInventory = (() => {
+    const merged = new Map<string, BuyerProduct>();
+    buyerProducts.forEach(item => merged.set(item.hash.toLowerCase(), item));
+    myWarranties.forEach(item => {
+      const key = item.hash.toLowerCase();
+      if (!merged.has(key)) merged.set(key, { ...item, txHash: "" });
+    });
+    return Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
+  })();
 
   return (
     <main className="min-h-screen overflow-hidden">
@@ -1042,6 +1129,51 @@ export default function SureTagApp() {
                 </div>
               </> : <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#edf5ef] text-[#258052]"><Box size={22}/></span><div className="mt-4 font-bold text-[#345041]">No warranty selected</div><p className="mt-1 max-w-[240px] text-[11px] leading-5 text-[#8a9890]">Enter a SureTag ID to see the product record and claim options.</p></div>}
             </div>
+          </div>
+
+          <div id="my-products" className="mx-auto mt-6 max-w-[980px] panel p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e8f5ec] text-[#187b4e]"><PackageCheck size={18}/></span><h3 className="text-[18px] font-extrabold text-[#244333]">My Products</h3></div>
+                <p className="mt-2 text-[11px] leading-5 text-[#829087]">View warranties registered to your connected customer wallet.</p>
+                {walletAddress && <div className="mono mt-1 text-[10px] text-[#84938a]">{shortAddress(walletAddress)}</div>}
+              </div>
+              <button type="button" onClick={() => void loadBuyerProducts()} disabled={buyerProductsBusy || !registryConfigured} className="btn-primary text-[11px] disabled:opacity-50">
+                {buyerProductsBusy ? "Loading products…" : buyerProductsLoaded ? "Refresh my products" : "Connect & load products"} <ArrowRight size={13}/>
+              </button>
+            </div>
+            <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#f5f8f5] px-3 py-2 text-[10px] leading-5 text-[#7b8a81]">
+              <Wallet size={13} className="mt-0.5 shrink-0 text-[#278257]"/> You will sign a read-only wallet message to prove ownership. This does not send a blockchain transaction or spend gas.
+            </div>
+            {buyerProductsMessage && <div role="status" className="mt-3 rounded-lg border border-[#d5eadc] bg-[#f0faf3] px-3 py-2 text-[10px] leading-5 text-[#226746]">{buyerProductsMessage}</div>}
+            {buyerProductsError && <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] leading-5 text-red-700">{buyerProductsError}</div>}
+            {buyerProductsBusy && <div role="status" aria-live="polite" className="mt-4 flex items-center gap-2 text-[11px] text-[#718578]"><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-[#b6cfc0] border-t-[#187b50]"/> Loading products registered to your wallet…</div>}
+            {buyerInventory.length > 0 && <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {buyerInventory.map(item => {
+                const active = item.expiresAt >= Math.floor(Date.now() / 1000);
+                return <article key={item.hash} className="rounded-xl border border-[#e3ebe5] bg-white p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-extrabold text-[#294535]">{item.name}</div>
+                      <div className="mt-1 text-[10px] text-[#7c8c82]">{item.brand}</div>
+                      <div className="mono mt-2 break-all text-[10px] text-[#728479]">{item.serial}</div>
+                    </div>
+                    <span className={"shrink-0 rounded-full px-2 py-1 text-[9px] font-extrabold " + (active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{active ? "ACTIVE" : "EXPIRED"}</span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-3 text-[10px]">
+                    <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Purchased</div><div className="mt-1 font-bold text-[#314b3b]">{dateLabel(item.purchasedAt)}</div></div>
+                    <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Expires</div><div className="mt-1 font-bold text-[#314b3b]">{dateLabel(item.expiresAt)}</div></div>
+                    <div className="col-span-2 rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Seller wallet</div><div className="mono mt-1 font-bold text-[#314b3b]">{shortAddress(item.seller)}</div></div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" onClick={() => { setRecord(item); setLookupValue(item.serial); setClaimResult(null); setNotice("Warranty loaded from your buyer inventory."); }} className="text-[10px] font-extrabold text-[#187b50]">View warranty <ArrowRight size={12}/></button>
+                    {item.txHash && <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + item.txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[10px] font-bold text-[#187b50]">Registration tx <ExternalLink size={11}/></a>}
+                  </div>
+                </article>;
+              })}
+            </div>}
+            {buyerProductsLoaded && buyerInventory.length === 0 && <div className="mt-4 rounded-xl bg-[#f5f8f5] p-5 text-center text-[11px] leading-5 text-[#718578]">No saved product details were found for this wallet. Older on-chain records may still be discoverable with <button type="button" onClick={() => void discoverMyWarranties()} className="font-extrabold text-[#187b50] underline">Find My Warranties</button>.</div>}
+            {myWarranties.length > 0 && <div className="mt-3 text-[10px] text-[#8a9890]">Includes {myWarranties.length} additional on-chain record{myWarranties.length === 1 ? "" : "s"} found by the warranty search.</div>}
           </div>
         </div>
       </section>
