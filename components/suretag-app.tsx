@@ -956,7 +956,7 @@ export default function SureTagApp() {
           <a href="#lookup" className="hover:text-[#126744]">Check a warranty</a>
           <a href="#tapeout" className="hover:text-[#126744]">TapeOut layer</a>
           <a href="#merchant" className="hover:text-[#126744]">For merchants</a>
-          <a href="/seller" className="hover:text-[#126744]">Seller claims</a>
+          <a href="/account" className="hover:text-[#126744]">My SureTag</a>
         </nav>
         <div className="hidden sm:block">
           <button onClick={connectWallet} className="btn-secondary text-[12px]">
@@ -967,7 +967,7 @@ export default function SureTagApp() {
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/seller" onClick={()=>setMenuOpen(false)}>Seller claims</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
+      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
 
       <section className="container-shell grid items-center gap-12 pb-16 pt-10 md:grid-cols-[1.05fr_.95fr] md:pb-24 md:pt-16">
         <div>
