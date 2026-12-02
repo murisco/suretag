@@ -348,9 +348,13 @@ export default function SureTagApp() {
     try {
       const owner = ownerValue.trim();
       if (!isAddress(owner)) throw new Error("Enter a valid X Layer wallet address for the product owner.");
-      const bought = Math.floor(new Date(purchaseDate + "T12:00:00").getTime() / 1000);
+      // Store the purchase date at local midnight. Using noon can put today's
+      // purchase timestamp in the future when the seller registers before 12:00.
+      const bought = Math.floor(new Date(purchaseDate + "T00:00:00").getTime() / 1000);
       const expiry = bought + Number(warrantyDays) * 86400;
-      if (!Number.isFinite(bought) || bought <= 0 || expiry <= bought) throw new Error("Check the purchase date and warranty duration.");
+      if (!Number.isFinite(bought) || bought <= 0 || bought > Math.floor(Date.now() / 1000) || expiry <= bought) {
+        throw new Error("Choose a purchase date that is today or earlier, and check the warranty duration.");
+      }
       const serial = "STG-" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
       const hash = encodeProductId(serial);
       const metadataHash = keccak256(stringToHex(JSON.stringify({ name: productName.trim(), brand: brand.trim(), serial })));
