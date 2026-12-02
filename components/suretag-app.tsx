@@ -711,7 +711,7 @@ export default function SureTagApp() {
               } satisfies ProductRecord;
             },
           );
-          const foundCount = addRecords(verified);
+          const foundCount = addRecords(verified.filter((item): item is ProductRecord => item !== null));
 
           completedRequests += 1;
           const nextAfterThisRequest = end + 1n;
