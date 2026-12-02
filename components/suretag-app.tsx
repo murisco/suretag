@@ -86,7 +86,7 @@ const WARRANTY_REGISTERED_EVENT = {
 const WARRANTY_SCAN_START_TIMESTAMP = Math.floor(Date.UTC(2026, 11, 1, 0, 0, 0) / 1000);
 const WARRANTY_SCAN_WINDOW = 5_000n;
 const WARRANTY_LOG_CHUNK = 100n;
-const WARRANTY_SCAN_CONCURRENCY = 10;
+const WARRANTY_SCAN_CONCURRENCY = 2;
 const WARRANTY_CACHE_VERSION = 1;
 
 const publicClient = createPublicClient({ chain: X_LAYER, transport: http() });
@@ -94,8 +94,7 @@ const warrantyScanClient = createPublicClient({
   chain: X_LAYER,
   transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", {
     timeout: 20_000,
-    retryCount: 1,
-    retryDelay: 500,
+    retryCount: 0,
   }),
 });
 
@@ -125,18 +124,55 @@ async function mapWarrantyWork<T, R>(
   return results;
 }
 
-async function findWarrantyStartBlock(targetTimestamp: number, latestBlock: bigint): Promise<bigint> {
-  const latest = await warrantyScanClient.getBlock({ blockNumber: latestBlock });
+const waitForRpc = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+function isTemporaryRpcFailure(error: unknown): boolean {
+  const messages: string[] = [];
+  let current: any = error;
+  for (let depth = 0; current && depth < 5; depth++) {
+    if (typeof current.message === "string") messages.push(current.message);
+    if (typeof current.shortMessage === "string") messages.push(current.shortMessage);
+    current = current.cause;
+  }
+  return /429|rate.?limit|too many requests|temporarily unavailable|timeout|timed out|502|503|504|network error|fetch failed/i.test(messages.join(" "));
+}
+
+async function withRpcBackoff<T>(
+  label: string,
+  request: () => Promise<T>,
+  onRetry: (message: string) => void,
+): Promise<T> {
+  const maxRetries = 6;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      if (!isTemporaryRpcFailure(error) || attempt >= maxRetries) throw error;
+      const pauseMs = Math.min(1_000 * (2 ** attempt), 20_000);
+      onRetry(`X Layer is limiting requests. Pausing ${Math.ceil(pauseMs / 1000)}s before retry ${attempt + 1}/${maxRetries} (${label})…`);
+      await waitForRpc(pauseMs);
+    }
+  }
+}
+
+async function findWarrantyStartBlock(
+  targetTimestamp: number,
+  latestBlock: bigint,
+  onRetry: (message: string) => void,
+): Promise<bigint> {
+  const getBlock = (blockNumber: bigint) =>
+    withRpcBackoff("finding registry start block", () => warrantyScanClient.getBlock({ blockNumber }), onRetry);
+  const latest = await getBlock(latestBlock);
   if (Number(latest.timestamp) < targetTimestamp) return latestBlock + 1n;
 
   let low = 0n;
   let high = latestBlock;
-  const genesis = await warrantyScanClient.getBlock({ blockNumber: 0n });
+  const genesis = await getBlock(0n);
   if (Number(genesis.timestamp) >= targetTimestamp) return 0n;
 
   while (high - low > 1n) {
     const middle = (low + high) / 2n;
-    const block = await warrantyScanClient.getBlock({ blockNumber: middle });
+    const block = await getBlock(middle);
     if (Number(block.timestamp) >= targetTimestamp) high = middle;
     else low = middle;
   }
@@ -566,8 +602,18 @@ export default function SureTagApp() {
       }
 
       setWarrantySearchProgress("Connecting to X Layer…");
-      const latestBlock = await warrantyScanClient.getBlockNumber();
-      let startBlock = cache ? BigInt(cache.startBlock) : await findWarrantyStartBlock(WARRANTY_SCAN_START_TIMESTAMP, latestBlock);
+      const latestBlock = await withRpcBackoff(
+        "reading latest block",
+        () => warrantyScanClient.getBlockNumber(),
+        message => setWarrantySearchProgress(message),
+      );
+      let startBlock = cache
+        ? BigInt(cache.startBlock)
+        : await findWarrantyStartBlock(
+            WARRANTY_SCAN_START_TIMESTAMP,
+            latestBlock,
+            message => setWarrantySearchProgress(message),
+          );
       let lastScannedBlock = cache ? BigInt(cache.lastScannedBlock) : startBlock - 1n;
       let nextBlock = cache
         ? (cache.nextBlock === null ? lastScannedBlock + 1n : BigInt(cache.nextBlock))
@@ -603,20 +649,26 @@ export default function SureTagApp() {
         }
 
         const logs: any[] = [];
-        for (let index = 0; index < ranges.length; index += WARRANTY_SCAN_CONCURRENCY) {
-          const batch = await Promise.all(ranges.slice(index, index + WARRANTY_SCAN_CONCURRENCY).map(range =>
-            warrantyScanClient.getLogs({
+        // Send log requests one at a time with a small gap. X Layer's public
+        // RPC rate-limits bursts even when every query stays within 100 blocks.
+        for (let index = 0; index < ranges.length; index++) {
+          const range = ranges[index];
+          const batch = await withRpcBackoff(
+            `log request ${index + 1}/${ranges.length}`,
+            () => warrantyScanClient.getLogs({
               address: REGISTRY_ADDRESS!,
               event: WARRANTY_REGISTERED_EVENT,
               args: { owner: ownerAddress },
               fromBlock: range.fromBlock,
               toBlock: range.toBlock,
-            })
-          ));
-          logs.push(...batch.flat());
-          setWarrantySearchProgress(
-            `Checking blocks ${fromBlock.toString()}–${toBlock.toString()} · ${Math.min(index + WARRANTY_SCAN_CONCURRENCY, ranges.length)} of ${ranges.length} requests · ${records.size} found`
+            }),
+            message => setWarrantySearchProgress(message),
           );
+          logs.push(...batch);
+          setWarrantySearchProgress(
+            `Checking blocks ${fromBlock.toString()}–${toBlock.toString()} · ${index + 1} of ${ranges.length} requests · ${records.size} found`
+          );
+          if (index < ranges.length - 1) await waitForRpc(250);
         }
 
         const uniqueHashes = Array.from(new Set(
@@ -624,12 +676,16 @@ export default function SureTagApp() {
         )).map(value => value as Hex);
 
         const verified = await mapWarrantyWork<Hex, ProductRecord | null>(uniqueHashes, WARRANTY_SCAN_CONCURRENCY, async hash => {
-          const warranty: any = await publicClient.readContract({
-            address: REGISTRY_ADDRESS!,
-            abi: REGISTRY_ABI,
-            functionName: "getWarranty",
-            args: [hash],
-          });
+          const warranty: any = await withRpcBackoff(
+            "verifying a warranty",
+            () => warrantyScanClient.readContract({
+              address: REGISTRY_ADDRESS!,
+              abi: REGISTRY_ABI,
+              functionName: "getWarranty",
+              args: [hash],
+            }),
+            message => setWarrantySearchProgress(message),
+          );
           const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
           const owner = String(Array.isArray(warranty) ? warranty[1] : warranty.owner || "");
           if (!exists || owner.toLowerCase() !== ownerAddress.toLowerCase()) return null;
