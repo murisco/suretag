@@ -449,7 +449,7 @@ export default function MySureTagDashboard() {
           if (!uniqueLogs.has(hash)) uniqueLogs.set(hash, log);
         }
         const candidates = Array.from(uniqueLogs.values());
-        const verified = await mapConcurrent(candidates, 10, async log => {
+        const verified = await mapConcurrent<any, RegisteredProduct | null>(candidates, 10, async log => {
           const hash = String(log.args.productId) as Hex;
           const warranty: any = await publicClient.readContract({
             address: REGISTRY_ADDRESS!,
