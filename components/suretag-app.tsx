@@ -5,6 +5,7 @@ import {
   createPublicClient, createWalletClient, custom, defineChain, http,
   hexToString, isAddress, keccak256, stringToHex, toHex, type Address, type Hex
 } from "viem";
+import { COUNTRY_OPTIONS, formatProductPrice, getBrowserCountryCode, getCountryOption } from "@/lib/country-currency";
 import {
   ArrowDownRight, ArrowRight, BadgeCheck, Box, Check, CheckCircle2,
   ChevronDown, CircleHelp, Clock3, ExternalLink, Fingerprint, Link2,
@@ -182,6 +183,7 @@ async function findWarrantyStartBlock(
 type ProductRecord = {
   serial: string; hash: Hex; name: string; brand: string; seller: string; owner: string;
   purchasedAt: number; expiresAt: number; metadataHash: Hex; exists: boolean; demo: boolean;
+  sellerCountryCode?: string; priceAmount?: string; currencyCode?: string;
 };
 type BuyerProduct = ProductRecord & { txHash: string };
 type CircuitCheck = { both: string; one: string; healthy: boolean; checkedAt: string };
@@ -236,6 +238,9 @@ export default function SureTagApp() {
   const [ownerValue, setOwnerValue] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().slice(0,10));
   const [warrantyDays, setWarrantyDays] = useState("365");
+  const [sellerCountryCode, setSellerCountryCode] = useState("NG");
+  const [productPrice, setProductPrice] = useState("");
+  const [sellerCountrySaving, setSellerCountrySaving] = useState(false);
   const [claimNote, setClaimNote] = useState("Product stopped powering on during normal use.");
   const [claimResult, setClaimResult] = useState<ClaimResult | null>(null);
   const [pendingComplaint, setPendingComplaint] = useState<PendingComplaint | null>(null);
@@ -311,6 +316,33 @@ export default function SureTagApp() {
     setWarrantySearchProgress("");
     setWarrantySearchMessage("");
     setWarrantySearchError("");
+  }, [walletAddress]);
+
+  useEffect(() => {
+    let active = true;
+    const loadCountryPreference = async () => {
+      const savedLocal = walletAddress
+        ? localStorage.getItem("suretag-seller-country:" + walletAddress.toLowerCase())
+        : localStorage.getItem("suretag-seller-country:guest");
+      const fallback = savedLocal || getBrowserCountryCode();
+      if (!walletAddress) {
+        setSellerCountryCode(fallback);
+        return;
+      }
+      try {
+        const response = await fetch("/api/seller/profile?address=" + encodeURIComponent(walletAddress), { cache: "no-store" });
+        const result = await response.json();
+        const saved = result?.profile?.countryCode;
+        const next = typeof saved === "string" && getCountryOption(saved) ? saved : fallback;
+        if (!active) return;
+        setSellerCountryCode(next);
+        localStorage.setItem("suretag-seller-country:" + walletAddress.toLowerCase(), next);
+      } catch {
+        if (active) setSellerCountryCode(fallback);
+      }
+    };
+    void loadCountryPreference();
+    return () => { active = false; };
   }, [walletAddress]);
 
   useEffect(() => {
@@ -428,11 +460,62 @@ export default function SureTagApp() {
     }
   }
 
+  async function saveSellerCountryPreference() {
+    if (!walletAddress) {
+      setError("Connect the seller wallet before saving your country preference.");
+      return;
+    }
+    const selected = getCountryOption(sellerCountryCode);
+    if (!selected) {
+      setError("Choose a valid seller country.");
+      return;
+    }
+    setSellerCountrySaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const { wallet, account } = await getWalletClient();
+      const challengeResponse = await fetch("/api/claims/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ address: account, action: "seller-profile" }),
+      });
+      const challenge = await challengeResponse.json();
+      if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare seller profile authorization.");
+      const signature = await wallet.signMessage({ account, message: challenge.message });
+      const response = await fetch("/api/seller/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          address: account, nonce: challenge.nonce, message: challenge.message, signature,
+          countryCode: selected.code, currencyCode: selected.currencyCode,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not save the seller country.");
+      localStorage.setItem("suretag-seller-country:" + account.toLowerCase(), selected.code);
+      setNotice(result.message || "Seller country preference saved.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save the seller country preference.");
+    } finally {
+      setSellerCountrySaving(false);
+    }
+  }
+
   function storeProductMetadata(product: ProductRecord) {
     const saved = getSavedLocalProducts().filter(p => p.serial !== product.serial);
     saved.push(product);
     localStorage.setItem("suretag-demo-products", JSON.stringify(saved));
-    localStorage.setItem("suretag-meta-" + product.serial, JSON.stringify({ name: product.name, brand: product.brand }));
+    localStorage.setItem("suretag-meta-" + product.serial, JSON.stringify({
+      name: product.name, brand: product.brand,
+      sellerCountryCode: product.sellerCountryCode,
+      priceAmount: product.priceAmount,
+      currencyCode: product.currencyCode,
+    }));
+    if (product.sellerCountryCode) {
+      const key = product.seller && isAddress(product.seller) ? product.seller.toLowerCase() : "guest";
+      localStorage.setItem("suretag-seller-country:" + key, product.sellerCountryCode);
+    }
   }
 
   async function registerProduct(event: React.FormEvent<HTMLFormElement>) {
@@ -440,6 +523,16 @@ export default function SureTagApp() {
     try {
       const owner = ownerValue.trim();
       if (!isAddress(owner)) throw new Error("Enter a valid X Layer wallet address for the product owner.");
+      const country = getCountryOption(sellerCountryCode);
+      if (!country) throw new Error("Choose a valid seller country.");
+      const priceAmount = productPrice.trim();
+      if (!/^(?:0|[1-9]\\d{0,21})(?:\\.\\d{1,8})?$/.test(priceAmount)) {
+        throw new Error("Enter a valid product price using numbers only.");
+      }
+      const priceDecimals = priceAmount.includes(".") ? priceAmount.split(".")[1].length : 0;
+      if (Number(priceAmount) < 0 || priceDecimals > country.currencyDecimals) {
+        throw new Error(`Enter a price using up to ${country.currencyDecimals} decimal place${country.currencyDecimals === 1 ? "" : "s"} for ${country.currencyCode}.`);
+      }
       // Store the purchase date at local midnight. Using noon can put today's
       // purchase timestamp in the future when the seller registers before 12:00.
       const bought = Math.floor(new Date(purchaseDate + "T00:00:00").getTime() / 1000);
@@ -449,11 +542,21 @@ export default function SureTagApp() {
       }
       const serial = "STG-" + crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
       const hash = encodeProductId(serial);
-      const metadataHash = keccak256(stringToHex(JSON.stringify({ name: productName.trim(), brand: brand.trim(), serial })));
+      const metadataHash = keccak256(stringToHex(JSON.stringify({
+        name: productName.trim(),
+        brand: brand.trim(),
+        serial,
+        sellerCountryCode: country.code,
+        currencyCode: country.currencyCode,
+        priceAmount,
+      })));
       const product: ProductRecord = {
         serial, hash, name: productName.trim(), brand: brand.trim(),
         seller: walletAddress || "DEMO SELLER",
         owner, purchasedAt: bought, expiresAt: expiry, metadataHash,
+        sellerCountryCode: country.code,
+        priceAmount,
+        currencyCode: country.currencyCode,
         exists: true, demo: !registryConfigured
       };
 
@@ -486,6 +589,7 @@ export default function SureTagApp() {
               address: account, nonce: challenge.nonce, message: challenge.message, signature,
               txHash: tx, productId: serial, productHash: hash, productName: product.name,
               brand: product.brand, owner, purchasedAt: bought, expiresAt: expiry, metadataHash,
+              sellerCountryCode: country.code, priceAmount, currencyCode: country.currencyCode,
             }),
           });
           const metadataResult = await metadataResponse.json();
@@ -537,11 +641,23 @@ export default function SureTagApp() {
         }
         if (!w || !resolvedHash) throw new Error("No on-chain warranty record was found for that ID or reference.");
         const localMeta = localStorage.getItem("suretag-meta-" + serial);
-        const meta = localMeta ? JSON.parse(localMeta) : {};
+        let meta = localMeta ? JSON.parse(localMeta) : {};
+        try {
+          const metadataResponse = await fetch("/api/products/public?productId=" + encodeURIComponent(serial), { cache: "no-store" });
+          if (metadataResponse.ok) {
+            const publicMetadata = await metadataResponse.json();
+            if (publicMetadata.product) meta = { ...meta, ...publicMetadata.product };
+          }
+        } catch {
+          // Public off-chain metadata is optional; the on-chain warranty remains the source of truth.
+        }
         setRecord({
-          serial, hash: resolvedHash, name: meta.name || "Registered product", brand: meta.brand || "Product metadata hidden",
+          serial, hash: resolvedHash, name: meta.productName || meta.name || "Registered product",
+          brand: meta.brand || "Product metadata hidden",
           seller: w.seller, owner: w.owner, purchasedAt: Number(w.purchasedAt),
-          expiresAt: Number(w.expiresAt), metadataHash: w.metadataHash, exists: true, demo: false
+          expiresAt: Number(w.expiresAt), metadataHash: w.metadataHash,
+          sellerCountryCode: meta.sellerCountryCode, priceAmount: meta.priceAmount,
+          currencyCode: meta.currencyCode, exists: true, demo: false
         });
         setNotice("Warranty record loaded from X Layer.");
         setLookupFeedback({ message: "Warranty found on X Layer. Product record loaded below.", success: true });
@@ -814,6 +930,9 @@ export default function SureTagApp() {
           purchasedAt: Number(row.purchasedAt),
           expiresAt: Number(row.expiresAt),
           metadataHash: String(row.metadataHash || "0x") as Hex,
+          sellerCountryCode: typeof row.sellerCountryCode === "string" ? row.sellerCountryCode : undefined,
+          priceAmount: row.priceAmount === null || row.priceAmount === undefined ? undefined : String(row.priceAmount),
+          currencyCode: typeof row.currencyCode === "string" ? row.currencyCode : undefined,
           exists: true,
           demo: false,
           txHash: String(row.txHash || ""),
@@ -1018,6 +1137,8 @@ export default function SureTagApp() {
                   <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Expires</div><div className="mt-1 text-[13px] font-bold text-[#314b3b]">{dateLabel(record.expiresAt)}</div></div>
                   <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Seller wallet</div><div className="mono mt-1 text-[11px] font-semibold text-[#314b3b]">{shortAddress(record.seller)}</div></div>
                   <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Owner wallet</div><div className="mono mt-1 text-[11px] font-semibold text-[#314b3b]">{shortAddress(record.owner)}</div></div>
+                  {record.sellerCountryCode && <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Seller country</div><div className="mt-1 text-[13px] font-bold text-[#314b3b]">{getCountryOption(record.sellerCountryCode)?.name || record.sellerCountryCode}</div></div>}
+                  {record.priceAmount !== undefined && record.currencyCode && <div className="rounded-xl bg-[#f7f9f7] p-3"><div className="text-[10px] text-[#8a9890]">Product price at registration</div><div className="mt-1 text-[13px] font-bold text-[#314b3b]">{formatProductPrice(record.priceAmount, record.currencyCode)}</div></div>}
                 </div>
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#edf1ed] pt-4">
                   <div className="text-[11px] text-[#85938a]">{isActive ? activeDays + " days remaining" : "Coverage period ended"}</div>
@@ -1085,6 +1206,8 @@ export default function SureTagApp() {
                     <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Purchased</div><div className="mt-1 font-bold text-[#314b3b]">{dateLabel(item.purchasedAt)}</div></div>
                     <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Expires</div><div className="mt-1 font-bold text-[#314b3b]">{dateLabel(item.expiresAt)}</div></div>
                     <div className="col-span-2 rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Seller wallet</div><div className="mono mt-1 font-bold text-[#314b3b]">{shortAddress(item.seller)}</div></div>
+                    {item.sellerCountryCode && <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Seller country</div><div className="mt-1 font-bold text-[#314b3b]">{getCountryOption(item.sellerCountryCode)?.name || item.sellerCountryCode}</div></div>}
+                    {item.priceAmount !== undefined && item.currencyCode && <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Price</div><div className="mt-1 font-bold text-[#314b3b]">{formatProductPrice(item.priceAmount, item.currencyCode)}</div></div>}
                   </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <button type="button" onClick={() => { setRecord(item); setLookupValue(item.serial); setClaimResult(null); setNotice("Warranty loaded from your buyer inventory."); }} className="text-[10px] font-extrabold text-[#187b50]">View warranty <ArrowRight size={12}/></button>
@@ -1118,6 +1241,35 @@ export default function SureTagApp() {
             <span className={"rounded-full px-3 py-1 text-[9px] font-extrabold " + (registryConfigured ? "bg-[#e8f7ed] text-[#16774a]" : "bg-amber-50 text-amber-700")}>{registryConfigured ? "ON-CHAIN MODE" : "LOCAL DEMO MODE"}</span>
           </div>
           <form onSubmit={registerProduct} className="grid gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2 rounded-xl border border-[#e1eae3] bg-[#f8fbf8] p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div><div className="text-[11px] font-extrabold text-[#31503e]">Seller country & default currency</div><p className="mt-1 text-[10px] text-[#849189]">Choose where your business is based. SureTag uses that country's primary currency for product prices.</p></div>
+                <button type="button" onClick={() => void saveSellerCountryPreference()} disabled={!walletAddress || sellerCountrySaving} className="text-[10px] font-extrabold text-[#187b50] underline disabled:opacity-40">{sellerCountrySaving ? "Saving…" : "Save as my seller default"}</button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="seller-country">COUNTRY</label>
+                  <select id="seller-country" className="field" value={sellerCountryCode} onChange={e => {
+                    const code = e.target.value;
+                    setSellerCountryCode(code);
+                    const key = walletAddress ? walletAddress.toLowerCase() : "guest";
+                    localStorage.setItem("suretag-seller-country:" + key, code);
+                  }}>
+                    {COUNTRY_OPTIONS.map(country => <option key={country.code} value={country.code}>{country.flag} {country.name}</option>)}
+                  </select>
+                </div>
+                <div className="rounded-xl bg-white p-3">
+                  <div className="text-[10px] font-extrabold text-[#87958c]">DEFAULT CURRENCY</div>
+                  <div className="mt-1 text-lg font-extrabold text-[#31503e]">{getCountryOption(sellerCountryCode)?.currencyCode || "—"} {getCountryOption(sellerCountryCode)?.currencySymbol || ""}</div>
+                  <div className="mt-1 text-[10px] text-[#87958c]">{getCountryOption(sellerCountryCode)?.currencyName || "Select a country"} · Automatically selected</div>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="product-price">PRODUCT PRICE ({getCountryOption(sellerCountryCode)?.currencyCode || "CURRENCY"})</label>
+              <input id="product-price" className="field" type="number" min="0" step={getCountryOption(sellerCountryCode)?.currencyDecimals === 0 ? "1" : "0." + "0".repeat(Math.max(0, (getCountryOption(sellerCountryCode)?.currencyDecimals || 2) - 1)) + "1"} value={productPrice} onChange={e => setProductPrice(e.target.value)} placeholder="Enter purchase price" required/>
+              <p className="mt-1 text-[10px] text-[#87958c]">Stored in {getCountryOption(sellerCountryCode)?.currencyCode || "the selected currency"} and never automatically converted.</p>
+            </div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="product-name">PRODUCT NAME</label><input id="product-name" className="field" placeholder="Enter product name" value={productName} onChange={e=>setProductName(e.target.value)} required minLength={2} maxLength={80}/></div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="brand">BRAND / MAKER</label><input id="brand" className="field" placeholder="Enter brand or maker" value={brand} onChange={e=>setBrand(e.target.value)} required minLength={2} maxLength={60}/></div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="owner">CUSTOMER WALLET ADDRESS</label><input id="owner" className="field mono text-[11px]" value={ownerValue} onChange={e=>setOwnerValue(e.target.value)} placeholder="0x…" required/></div>
