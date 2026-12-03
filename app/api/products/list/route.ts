@@ -1,8 +1,31 @@
 import { NextRequest } from "next/server";
-import { isAddress } from "viem";
+import {
+  createPublicClient, defineChain, http, isAddress, parseEventLogs,
+  type Address, type Hex,
+} from "viem";
 import { consumeWalletChallenge, ensureClaimsSchema, getDb } from "@/lib/claims-db";
 
 export const runtime = "nodejs";
+
+const X_LAYER = defineChain({
+  id: 196,
+  name: "X Layer",
+  nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 },
+  rpcUrls: { default: { http: [process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech"] } },
+});
+const REGISTRATION_EVENT_ABI = [{
+  type: "event",
+  name: "WarrantyRegistered",
+  anonymous: false,
+  inputs: [
+    { name: "productId", type: "bytes32", indexed: true },
+    { name: "seller", type: "address", indexed: true },
+    { name: "owner", type: "address", indexed: true },
+    { name: "purchasedAt", type: "uint64", indexed: false },
+    { name: "expiresAt", type: "uint64", indexed: false },
+    { name: "metadataHash", type: "bytes32", indexed: false },
+  ],
+}] as const;
 
 export async function POST(request: NextRequest) {
   try {
@@ -29,6 +52,52 @@ export async function POST(request: NextRequest) {
         LIMIT 1000`,
       [address.toLowerCase()]
     );
+    // Retry verification for a small number of pending rows on each seller refresh.
+    // If the public RPC is still rate-limited, records remain searchable as pending.
+    const registry = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
+    const pendingRows = result.rows.filter(row => row.onchain_verified === false).slice(0, 5);
+    if (registry && pendingRows.length) {
+      const client = createPublicClient({
+        chain: X_LAYER,
+        transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", { timeout: 8_000, retryCount: 0 }),
+      });
+      for (const row of pendingRows) {
+        try {
+          const hash = String(row.tx_hash) as Hex;
+          const [receipt, transaction] = await Promise.all([
+            client.getTransactionReceipt({ hash }),
+            client.getTransaction({ hash }),
+          ]);
+          if (receipt.status !== "success" || !transaction.to ||
+              transaction.to.toLowerCase() !== registry.toLowerCase() ||
+              transaction.from.toLowerCase() !== address.toLowerCase()) continue;
+          const events = parseEventLogs({
+            abi: REGISTRATION_EVENT_ABI,
+            logs: receipt.logs.filter(log => log.address.toLowerCase() === registry.toLowerCase()),
+            eventName: "WarrantyRegistered",
+            strict: false,
+          });
+          const matching = events.some(event =>
+            event.args.productId?.toLowerCase() === String(row.product_hash).toLowerCase() &&
+            event.args.seller?.toLowerCase() === address.toLowerCase() &&
+            event.args.owner?.toLowerCase() === String(row.owner_address).toLowerCase() &&
+            Number(event.args.purchasedAt) === Number(row.purchased_at) &&
+            Number(event.args.expiresAt) === Number(row.expires_at) &&
+            event.args.metadataHash?.toLowerCase() === String(row.metadata_hash).toLowerCase()
+          );
+          if (matching) {
+            await getDb().query(
+              "UPDATE suretag_products SET onchain_verified = true WHERE product_hash = $1 AND lower(seller_address) = $2",
+              [String(row.product_hash).toLowerCase(), address.toLowerCase()]
+            );
+            row.onchain_verified = true;
+          }
+        } catch {
+          // Keep the database result available; the next refresh retries this verification.
+        }
+      }
+    }
+
     const products = result.rows.map(row => ({
       productHash: row.product_hash,
       productId: row.product_id,
