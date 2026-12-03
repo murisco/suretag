@@ -4,6 +4,8 @@ import {
   type Address, type Hex,
 } from "viem";
 import { consumeWalletChallenge, ensureClaimsSchema, getDb } from "@/lib/claims-db";
+import { getCountryOption } from "@/lib/country-currency";
+import { keccak256, stringToHex } from "viem";
 
 export const runtime = "nodejs";
 
@@ -40,6 +42,10 @@ export async function POST(request: NextRequest) {
     const brand = typeof body.brand === "string" ? body.brand.trim() : "";
     const purchasedAt = Number(body.purchasedAt);
     const expiresAt = Number(body.expiresAt);
+    const sellerCountryCode = typeof body.sellerCountryCode === "string" ? body.sellerCountryCode.toUpperCase() : "";
+    const currencyCode = typeof body.currencyCode === "string" ? body.currencyCode.toUpperCase() : "";
+    const priceAmount = typeof body.priceAmount === "string" ? body.priceAmount.trim() : "";
+    const country = getCountryOption(sellerCountryCode);
 
     if (!isAddress(address) || !isAddress(owner)) {
       return Response.json({ error: "Valid seller and customer wallet addresses are required." }, { status: 400 });
@@ -52,6 +58,27 @@ export async function POST(request: NextRequest) {
     }
     if (!Number.isSafeInteger(purchasedAt) || !Number.isSafeInteger(expiresAt) || purchasedAt <= 0 || expiresAt <= purchasedAt) {
       return Response.json({ error: "The warranty dates are invalid." }, { status: 400 });
+    }
+    if (!country || country.currencyCode !== currencyCode) {
+      return Response.json({ error: "Choose a supported seller country and its default currency." }, { status: 400 });
+    }
+    if (!/^(?:0|[1-9]\\d{0,21})(?:\\.\\d{1,8})?$/.test(priceAmount)) {
+      return Response.json({ error: "Enter a valid product price using numbers only." }, { status: 400 });
+    }
+    const decimalPlaces = priceAmount.includes(".") ? priceAmount.split(".")[1].length : 0;
+    if (decimalPlaces > country.currencyDecimals) {
+      return Response.json({ error: `This currency supports up to ${country.currencyDecimals} decimal place${country.currencyDecimals === 1 ? "" : "s"}.` }, { status: 400 });
+    }
+    const expectedMetadataHash = keccak256(stringToHex(JSON.stringify({
+      name: productName,
+      brand,
+      serial: productId,
+      sellerCountryCode: country.code,
+      currencyCode: country.currencyCode,
+      priceAmount,
+    })));
+    if (expectedMetadataHash.toLowerCase() !== metadataHash.toLowerCase()) {
+      return Response.json({ error: "The saved country and price do not match the product metadata fingerprint." }, { status: 400 });
     }
 
     const authorized = await consumeWalletChallenge({
@@ -96,8 +123,8 @@ export async function POST(request: NextRequest) {
     await getDb().query(
       `INSERT INTO suretag_products (
         product_hash, product_id, product_name, brand, seller_address, owner_address,
-        purchased_at, expires_at, metadata_hash, tx_hash
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+        purchased_at, expires_at, metadata_hash, tx_hash, seller_country_code, price_amount, currency_code
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
       ON CONFLICT (product_hash) DO UPDATE SET
         product_id = EXCLUDED.product_id,
         product_name = EXCLUDED.product_name,
@@ -106,10 +133,22 @@ export async function POST(request: NextRequest) {
         purchased_at = EXCLUDED.purchased_at,
         expires_at = EXCLUDED.expires_at,
         metadata_hash = EXCLUDED.metadata_hash,
-        tx_hash = EXCLUDED.tx_hash
+        tx_hash = EXCLUDED.tx_hash,
+        seller_country_code = EXCLUDED.seller_country_code,
+        price_amount = EXCLUDED.price_amount,
+        currency_code = EXCLUDED.currency_code
       WHERE lower(suretag_products.seller_address) = lower(EXCLUDED.seller_address)`,
       [productHash.toLowerCase(), productId, productName, brand, address.toLowerCase(), owner.toLowerCase(),
-        purchasedAt, expiresAt, metadataHash.toLowerCase(), txHash.toLowerCase()]
+        purchasedAt, expiresAt, metadataHash.toLowerCase(), txHash.toLowerCase(), country.code, priceAmount, country.currencyCode]
+    );
+    await getDb().query(
+      `INSERT INTO suretag_seller_profiles (seller_address, country_code, currency_code)
+       VALUES ($1,$2,$3)
+       ON CONFLICT (seller_address) DO UPDATE SET
+         country_code = EXCLUDED.country_code,
+         currency_code = EXCLUDED.currency_code,
+         updated_at = now()`,
+      [address.toLowerCase(), country.code, country.currencyCode]
     );
     return Response.json({ saved: true, message: "Product details securely saved to your seller inventory." });
   } catch (error) {
