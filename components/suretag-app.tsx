@@ -1110,35 +1110,6 @@ export default function SureTagApp() {
         </div>
       </section>
 
-      <section id="tapeout" className="border-y border-[#e3ebe5] bg-[#eef5f0] py-16">
-        <div className="container-shell grid gap-8 lg:grid-cols-[.95fr_1.05fr]">
-          <div>
-            <div className="eyebrow">Powered by TapeOut</div>
-            <h2 className="mt-3 max-w-[480px] text-[34px] font-black leading-tight tracking-[-.05em] text-[#173327]">Verification infrastructure you can inspect.</h2>
-            <p className="mt-4 max-w-[480px] text-sm leading-6 text-[#708177]">SureTag reuses an existing TapeOut AND circuit on X Layer. The registry sends two bits into the circuit: does this product record exist, and is its warranty still active? Both must be true for an eligible result.</p>
-            <a href="https://github.com/NetLayerLabs/Cerebr" target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 text-[12px] font-extrabold text-[#17794e]">Circuit source: Cerebr by NetLayer Labs <ExternalLink size={13}/></a>
-            <div className="mt-6 flex items-center gap-3 rounded-xl border border-[#dce8df] bg-white p-4">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#e8f6ed] text-[#188052]"><ShieldCheck size={18}/></span>
-              <div><div className="text-[12px] font-bold text-[#31503e]">Fail-closed claim logic</div><div className="mt-1 text-[10px] text-[#819086]">If the TapeOut circuit cannot be read, the contract does not approve a claim.</div></div>
-            </div>
-          </div>
-          <div className="rounded-[24px] bg-[#112c22] p-5 text-white shadow-soft sm:p-7">
-            <div className="flex items-start justify-between gap-4"><div><div className="text-[10px] font-extrabold uppercase tracking-[.16em] text-emerald-200/70">Live processor health check</div><div className="mt-1 text-[19px] font-extrabold">TapeOut · Cerebr processor</div></div><span className={"rounded-full px-3 py-1.5 text-[9px] font-extrabold " + (circuit?.healthy ? "bg-[#dcfce7] text-[#166534]" : "bg-white/10 text-emerald-100")}>{circuitLoading ? "CHECKING" : circuit?.healthy ? "CHECK PASSED" : "UNAVAILABLE"}</span></div>
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">NETWORK</div><div className="mt-1 text-[13px] font-bold">X Layer · 196</div></div>
-              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">CIRCUIT</div><div className="mt-1 text-[13px] font-bold">#1 · AND · 2 → 1</div></div>
-            </div>
-            <div className="mt-4 rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">PROCESSOR CONTRACT</div><a href={PROCESSOR_LINK} target="_blank" rel="noreferrer" className="mono mt-1 block text-[10px] text-emerald-200 underline decoration-emerald-200/30 underline-offset-4">{PROCESSOR}</a></div>
-            <div className="mt-4 space-y-3">
-              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3"><div><div className="text-[11px] font-bold">Input [1, 1]</div><div className="mt-1 text-[9px] text-emerald-100/50">Sample input · Record exists · Warranty active</div></div><div className="text-right"><div className="mono text-[13px] font-black">{circuit?.both || "…"}</div><div className="text-[9px] text-emerald-100/50">Expected 0x01</div></div></div>
-              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3"><div><div className="text-[11px] font-bold">Input [1, 0]</div><div className="mt-1 text-[9px] text-emerald-100/50">Sample input · Record exists · Warranty expired</div></div><div className="text-right"><div className="mono text-[13px] font-black">{circuit?.one || "…"}</div><div className="text-[9px] text-emerald-100/50">Expected 0x00</div></div></div>
-            </div>
-            <div className="mt-4 flex items-center justify-between gap-3"><div className="text-[9px] text-emerald-100/45">{circuit?.checkedAt ? "Last checked " + circuit.checkedAt : "Reading X Layer RPC…"}</div><button onClick={runCircuitCheck} disabled={circuitLoading} className="rounded-lg bg-[#c5f2d4] px-3 py-2 text-[10px] font-extrabold text-[#155a39] disabled:opacity-50">Recheck circuit</button></div>
-            <div className="mt-5 border-t border-white/10 pt-4 text-[9px] leading-4 text-emerald-100/50">This is a live processor health check using representative inputs. It confirms the circuit responds as expected; it does not verify an individual product warranty or claim. SureTag reuses Cerebr's existing public circuit and does not claim ownership of that processor or circuit.</div>
-          </div>
-        </div>
-      </section>
-
       <section id="merchant" className="container-shell py-16">
         <div className="mx-auto max-w-[620px] text-center"><div className="eyebrow">For sellers and service teams</div><h2 className="mt-3 text-[34px] font-black tracking-[-.05em] text-[#173327]">Give every sale a warranty trail.</h2><p className="mt-3 text-sm leading-6 text-[#77867d]">Create a customer-ready product record and make the warranty easy to find later.</p></div>
         <div className="mx-auto mt-8 max-w-[760px] panel p-5 sm:p-7">
@@ -1173,6 +1144,35 @@ export default function SureTagApp() {
         <div className="min-w-0 flex-1"><div className="text-sm font-extrabold">Registration complete</div><p className="mt-1 break-words text-xs leading-5 text-[#527260]">{registrationSuccess}</p></div>
         <button type="button" onClick={() => setRegistrationSuccess("")} aria-label="Dismiss success message" className="rounded-lg p-1 text-[#789184] hover:bg-[#f2f7f3]"><X size={18}/></button>
       </div>}
+
+      <section id="tapeout" className="border-y border-[#e3ebe5] bg-[#eef5f0] py-16">
+        <div className="container-shell grid gap-8 lg:grid-cols-[.95fr_1.05fr]">
+          <div>
+            <div className="eyebrow">Powered by TapeOut</div>
+            <h2 className="mt-3 max-w-[480px] text-[34px] font-black leading-tight tracking-[-.05em] text-[#173327]">Verification infrastructure you can inspect.</h2>
+            <p className="mt-4 max-w-[480px] text-sm leading-6 text-[#708177]">SureTag reuses an existing TapeOut AND circuit on X Layer. The registry sends two bits into the circuit: does this product record exist, and is its warranty still active? Both must be true for an eligible result.</p>
+            <a href="https://github.com/NetLayerLabs/Cerebr" target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-2 text-[12px] font-extrabold text-[#17794e]">Circuit source: Cerebr by NetLayer Labs <ExternalLink size={13}/></a>
+            <div className="mt-6 flex items-center gap-3 rounded-xl border border-[#dce8df] bg-white p-4">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#e8f6ed] text-[#188052]"><ShieldCheck size={18}/></span>
+              <div><div className="text-[12px] font-bold text-[#31503e]">Fail-closed claim logic</div><div className="mt-1 text-[10px] text-[#819086]">If the TapeOut circuit cannot be read, the contract does not approve a claim.</div></div>
+            </div>
+          </div>
+          <div className="rounded-[24px] bg-[#112c22] p-5 text-white shadow-soft sm:p-7">
+            <div className="flex items-start justify-between gap-4"><div><div className="text-[10px] font-extrabold uppercase tracking-[.16em] text-emerald-200/70">Live processor health check</div><div className="mt-1 text-[19px] font-extrabold">TapeOut · Cerebr processor</div></div><span className={"rounded-full px-3 py-1.5 text-[9px] font-extrabold " + (circuit?.healthy ? "bg-[#dcfce7] text-[#166534]" : "bg-white/10 text-emerald-100")}>{circuitLoading ? "CHECKING" : circuit?.healthy ? "CHECK PASSED" : "UNAVAILABLE"}</span></div>
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">NETWORK</div><div className="mt-1 text-[13px] font-bold">X Layer · 196</div></div>
+              <div className="rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">CIRCUIT</div><div className="mt-1 text-[13px] font-bold">#1 · AND · 2 → 1</div></div>
+            </div>
+            <div className="mt-4 rounded-xl border border-white/10 bg-white/5 p-3"><div className="text-[9px] text-emerald-100/55">PROCESSOR CONTRACT</div><a href={PROCESSOR_LINK} target="_blank" rel="noreferrer" className="mono mt-1 block text-[10px] text-emerald-200 underline decoration-emerald-200/30 underline-offset-4">{PROCESSOR}</a></div>
+            <div className="mt-4 space-y-3">
+              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3"><div><div className="text-[11px] font-bold">Input [1, 1]</div><div className="mt-1 text-[9px] text-emerald-100/50">Sample input · Record exists · Warranty active</div></div><div className="text-right"><div className="mono text-[13px] font-black">{circuit?.both || "…"}</div><div className="text-[9px] text-emerald-100/50">Expected 0x01</div></div></div>
+              <div className="flex items-center justify-between rounded-xl bg-white/5 p-3"><div><div className="text-[11px] font-bold">Input [1, 0]</div><div className="mt-1 text-[9px] text-emerald-100/50">Sample input · Record exists · Warranty expired</div></div><div className="text-right"><div className="mono text-[13px] font-black">{circuit?.one || "…"}</div><div className="text-[9px] text-emerald-100/50">Expected 0x00</div></div></div>
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-3"><div className="text-[9px] text-emerald-100/45">{circuit?.checkedAt ? "Last checked " + circuit.checkedAt : "Reading X Layer RPC…"}</div><button onClick={runCircuitCheck} disabled={circuitLoading} className="rounded-lg bg-[#c5f2d4] px-3 py-2 text-[10px] font-extrabold text-[#155a39] disabled:opacity-50">Recheck circuit</button></div>
+            <div className="mt-5 border-t border-white/10 pt-4 text-[9px] leading-4 text-emerald-100/50">This is a live processor health check using representative inputs. It confirms the circuit responds as expected; it does not verify an individual product warranty or claim. SureTag reuses Cerebr's existing public circuit and does not claim ownership of that processor or circuit.</div>
+          </div>
+        </div>
+      </section>
 
       <footer className="container-shell flex flex-col justify-between gap-4 py-8 text-[10px] text-[#8a9990] sm:flex-row sm:items-center">
         <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#126744] text-white"><ShieldCheck size={14}/></span><strong className="text-[13px] tracking-tight text-[#315040]">suretag.</strong><span>Warranty records you can verify.</span></div>
