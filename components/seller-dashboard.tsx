@@ -420,6 +420,39 @@ export default function MySureTagDashboard() {
 
       const merged = new Map<string, RegisteredProduct>();
       for (const item of cache?.products || []) merged.set(item.hash.toLowerCase(), item);
+
+      // Recover a just-registered product from this browser if the database request
+      // failed after the wallet transaction succeeded. The server inventory will replace
+      // this provisional copy once it syncs.
+      try {
+        const localRaw = localStorage.getItem("suretag-demo-products");
+        const localRows = localRaw ? JSON.parse(localRaw) : [];
+        if (Array.isArray(localRows)) {
+          for (const item of localRows) {
+            const hash = String(item?.hash || "").toLowerCase();
+            if (item?.demo === true || String(item?.seller || "").toLowerCase() !== address.toLowerCase()) continue;
+            if (!/^0x[0-9a-f]{64}$/.test(hash) || merged.has(hash)) continue;
+            merged.set(hash, {
+              hash: hash as Hex,
+              productId: String(item.serial || hash),
+              productName: String(item.name || "Registered product"),
+              brand: String(item.brand || "Product details not available"),
+              sellerAddress: address,
+              ownerAddress: String(item.owner || ""),
+              purchasedAt: Number(item.purchasedAt || 0),
+              expiresAt: Number(item.expiresAt || 0),
+              metadataHash: String(item.metadataHash || ""),
+              txHash: String(item.txHash || ""),
+              sellerCountryCode: item.sellerCountryCode || null,
+              priceAmount: item.priceAmount === null || item.priceAmount === undefined ? null : String(item.priceAmount),
+              currencyCode: item.currencyCode || null,
+              onchainVerified: false,
+            });
+          }
+        }
+      } catch {
+        // Local recovery is optional; the server inventory remains authoritative.
+      }
       const metadataByHash = new Map<string, any>();
 
       const sortProducts = () =>
