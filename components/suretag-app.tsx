@@ -1052,17 +1052,9 @@ export default function SureTagApp() {
   return (
     <main className="min-h-screen overflow-hidden">
       <div className="bg-[#102b21] text-white">
-        <div className="container-shell flex min-h-9 items-center justify-between gap-4 text-[11px]">
-          <div className="flex items-center gap-2 text-emerald-100/80">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#75e3a4]" />
-            Built for X Layer TapeOut Accelerate
-          </div>
-          <div className="flex items-center gap-2 text-emerald-100/80">
-            <span className="hidden sm:inline">X Layer mainnet · Chain 196</span>
-            <span className="sm:hidden">X Layer · 196</span>
-            <span className="text-emerald-200">•</span>
-            <span>{registryConfigured ? "Registry configured" : "Demo mode"}</span>
-          </div>
+        <div className="container-shell flex h-9 items-center justify-center gap-2 text-[11px] text-emerald-100/80 sm:justify-start">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#75e3a4]" />
+          Built for X Layer TapeOut Accelerate
         </div>
       </div>
 
