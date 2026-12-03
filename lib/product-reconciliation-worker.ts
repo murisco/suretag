@@ -10,6 +10,7 @@ type PendingRegistration = {
   expires_at: string | number;
   metadata_hash: string;
   tx_hash: string;
+  onchain_verification_attempts: number;
 };
 
 type WorkerGlobal = typeof globalThis & {
@@ -52,22 +53,25 @@ export function startProductReconciliationWorker(): void {
       await ensureClaimsSchema();
       const result = await getDb().query(
         `SELECT product_hash, product_id, seller_address, owner_address,
-                purchased_at, expires_at, metadata_hash, tx_hash
+                purchased_at, expires_at, metadata_hash, tx_hash,
+                onchain_verification_attempts
            FROM suretag_products
           WHERE onchain_verified = false
             AND (
               onchain_verification_attempted_at IS NULL
               OR onchain_verification_attempted_at < now() - interval '60 seconds'
             )
-          ORDER BY onchain_verification_attempted_at ASC NULLS FIRST, created_at ASC
-          LIMIT 3`
+          ORDER BY onchain_verification_attempts ASC,
+                   onchain_verification_attempted_at ASC NULLS FIRST,
+                   created_at ASC
+          LIMIT 5`
       );
 
       for (const row of result.rows as PendingRegistration[]) {
         // Cool down each row before the RPC call. This prevents repeated requests
         // from starving older registrations when X Layer is throttling requests.
         await getDb().query(
-          "UPDATE suretag_products SET onchain_verification_attempted_at = now() WHERE product_hash = $1 AND onchain_verified = false",
+          "UPDATE suretag_products SET onchain_verification_attempted_at = now(), onchain_verification_attempts = onchain_verification_attempts + 1 WHERE product_hash = $1 AND onchain_verified = false",
           [row.product_hash.toLowerCase()]
         );
 
