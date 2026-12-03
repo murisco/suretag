@@ -57,7 +57,7 @@ const WARRANTY_ABI = [{
 const PRODUCT_SCAN_START_TIMESTAMP = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) / 1000);
 const PRODUCT_SCAN_WINDOW = 10_000n;
 const PRODUCT_LOG_CHUNK = 100n;
-const PRODUCT_LOG_CONCURRENCY = 10;
+const PRODUCT_LOG_CONCURRENCY = 1;
 const PRODUCT_CACHE_VERSION = 2;
 
 async function mapConcurrent<T, R>(
@@ -367,7 +367,7 @@ export default function MySureTagDashboard() {
         }
       } catch { /* An invalid browser cache is rebuilt from X Layer. */ }
 
-      // Load already verified records immediately, then refresh them from chain events.
+      // Load database-backed verified records immediately. Chain history is a best-effort enrichment pass.
       let merged = new Map<string, RegisteredProduct>();
       for (const item of cache?.products || []) merged.set(item.hash.toLowerCase(), item);
 
@@ -449,7 +449,7 @@ export default function MySureTagDashboard() {
           if (!uniqueLogs.has(hash)) uniqueLogs.set(hash, log);
         }
         const candidates = Array.from(uniqueLogs.values());
-        const verified = await mapConcurrent<any, RegisteredProduct | null>(candidates, 10, async log => {
+        const verified = await mapConcurrent<any, RegisteredProduct | null>(candidates, 1, async log => {
           const hash = String(log.args.productId) as Hex;
           const warranty: any = await publicClient.readContract({
             address: REGISTRY_ADDRESS!,
