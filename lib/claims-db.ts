@@ -87,6 +87,7 @@ export async function ensureClaimsSchema(): Promise<void> {
         ALTER TABLE suretag_products ADD COLUMN IF NOT EXISTS price_amount numeric(30,8);
         ALTER TABLE suretag_products ADD COLUMN IF NOT EXISTS currency_code text;
         ALTER TABLE suretag_products ADD COLUMN IF NOT EXISTS onchain_verified boolean NOT NULL DEFAULT true;
+        ALTER TABLE suretag_products ADD COLUMN IF NOT EXISTS onchain_verification_attempted_at timestamptz;
         CREATE INDEX IF NOT EXISTS suretag_products_seller_created_idx
           ON suretag_products (lower(seller_address), created_at DESC);
         CREATE INDEX IF NOT EXISTS suretag_products_owner_created_idx
