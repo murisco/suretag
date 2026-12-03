@@ -361,6 +361,7 @@ export default function MySureTagDashboard() {
 
     const cacheKey = "suretag-seller-products-v3:" + address.toLowerCase();
     let cache: ProductInventoryCache | null = null;
+    let metadataError = "";
 
     const errorText = (error: unknown) => {
       const messages: string[] = [];
@@ -404,30 +405,7 @@ export default function MySureTagDashboard() {
 
       const merged = new Map<string, RegisteredProduct>();
       for (const item of cache?.products || []) merged.set(item.hash.toLowerCase(), item);
-
-      const metadataResult = await signedRequest(address, "seller-products", "/api/products/list");
-      const metadataRows = Array.isArray(metadataResult.products) ? metadataResult.products : [];
       const metadataByHash = new Map<string, any>();
-      for (const item of metadataRows) {
-        const hash = String(item.productHash || "").toLowerCase();
-        if (!/^0x[0-9a-f]{64}$/.test(hash)) continue;
-        metadataByHash.set(hash, item);
-        merged.set(hash, {
-          hash: hash as Hex,
-          productId: String(item.productId || hash),
-          productName: String(item.productName || "Registered product"),
-          brand: String(item.brand || "Product details not available"),
-          sellerAddress: String(item.sellerAddress || address),
-          ownerAddress: String(item.ownerAddress || ""),
-          purchasedAt: Number(item.purchasedAt || 0),
-          expiresAt: Number(item.expiresAt || 0),
-          metadataHash: String(item.metadataHash || ""),
-          txHash: String(item.txHash || ""),
-          sellerCountryCode: typeof item.sellerCountryCode === "string" ? item.sellerCountryCode : null,
-          priceAmount: item.priceAmount === null || item.priceAmount === undefined ? null : String(item.priceAmount),
-          currencyCode: typeof item.currencyCode === "string" ? item.currencyCode : null,
-        });
-      }
 
       const sortProducts = () =>
         Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
@@ -438,8 +416,39 @@ export default function MySureTagDashboard() {
         return sorted;
       };
 
-      // Server-verified metadata is the primary inventory. Publish it before chain reconciliation.
+      // Make cached records visible immediately, before any RPC request.
       publishProducts();
+
+      try {
+        const metadataResult = await signedRequest(address, "seller-products", "/api/products/list");
+        const metadataRows = Array.isArray(metadataResult.products) ? metadataResult.products : [];
+        for (const item of metadataRows) {
+          const hash = String(item.productHash || "").toLowerCase();
+          if (!/^0x[0-9a-f]{64}$/.test(hash)) continue;
+          metadataByHash.set(hash, item);
+          merged.set(hash, {
+            hash: hash as Hex,
+            productId: String(item.productId || hash),
+            productName: String(item.productName || "Registered product"),
+            brand: String(item.brand || "Product details not available"),
+            sellerAddress: String(item.sellerAddress || address),
+            ownerAddress: String(item.ownerAddress || ""),
+            purchasedAt: Number(item.purchasedAt || 0),
+            expiresAt: Number(item.expiresAt || 0),
+            metadataHash: String(item.metadataHash || ""),
+            txHash: String(item.txHash || ""),
+            sellerCountryCode: typeof item.sellerCountryCode === "string" ? item.sellerCountryCode : null,
+            priceAmount: item.priceAmount === null || item.priceAmount === undefined ? null : String(item.priceAmount),
+            currencyCode: item.currencyCode,
+          });
+        }
+        publishProducts();
+      } catch (error) {
+        metadataError = error instanceof Error ? error.message : "Saved seller inventory could not be refreshed.";
+        setProductsError("Could not refresh saved seller details. Showing cached products while X Layer is checked.");
+      }
+
+      // Server-verified metadata remains the primary inventory; publish it before chain reconciliation.
 
       const latest = await withRpcBackoff("the latest X Layer block", () => publicClient.getBlockNumber());
       const cachedLastScanned = cache?.lastScannedBlock ? BigInt(cache.lastScannedBlock) : null;
@@ -553,9 +562,11 @@ export default function MySureTagDashboard() {
         setProductsProgress("");
         const count = sortProducts().length;
         setProductsNotice(
-          count
-            ? "Showing " + count + " registered product record" + (count === 1 ? "" : "s") + ". Saved inventory loaded; recent X Layer registrations reconciled."
-            : "No products were found for this seller wallet."
+          metadataError
+            ? "Showing " + count + " cached product record" + (count === 1 ? "" : "s") + ". Saved inventory could not be refreshed, but recent on-chain registrations were checked."
+            : count
+              ? "Showing " + count + " registered product record" + (count === 1 ? "" : "s") + ". Saved inventory loaded; recent X Layer registrations reconciled."
+              : "No products were found for this seller wallet."
         );
       } catch (scanError) {
         // Keep every server/cache record visible and checkpoint only completed ranges.
