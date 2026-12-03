@@ -1,6 +1,6 @@
 import {
   createPublicClient, defineChain, http, parseEventLogs,
-  type Address, type Hex,
+  type Hex,
 } from "viem";
 
 const X_LAYER = defineChain({
