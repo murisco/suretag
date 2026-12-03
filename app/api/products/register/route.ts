@@ -62,7 +62,7 @@ export async function POST(request: NextRequest) {
     if (!country || country.currencyCode !== currencyCode) {
       return Response.json({ error: "Choose a supported seller country and its default currency." }, { status: 400 });
     }
-    if (!/^(?:0|[1-9]\\d{0,21})(?:\\.\\d{1,8})?$/.test(priceAmount)) {
+    if (!/^(?:0|[1-9]\d{0,21})(?:\.\d{1,8})?$/.test(priceAmount)) {
       return Response.json({ error: "Enter a valid product price using numbers only." }, { status: 400 });
     }
     const decimalPlaces = priceAmount.includes(".") ? priceAmount.split(".")[1].length : 0;
