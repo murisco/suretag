@@ -625,7 +625,7 @@ export default function MySureTagDashboard() {
         setProductsProgress("");
         setProductsNotice(
           sortProducts().length
-            ? "Your saved seller inventory is available. X Layer history is temporarily rate-limited; saved products remain searchable and on-chain verification can be retried later."
+            ? "Your saved seller inventory is available. X Layer is temporarily rate-limited. Saved products remain searchable while the server retries verification automatically."
             : "No saved products were found. X Layer history is temporarily rate-limited; please retry the on-chain check shortly."
         );
         console.warn("SureTag seller inventory chain reconciliation paused", errorText(scanError));
@@ -786,7 +786,7 @@ export default function MySureTagDashboard() {
                   <div className="min-w-0"><div className="truncate text-sm font-extrabold text-[#294535]">{product.productName}</div><div className="mt-1 truncate text-[11px] text-[#7c8c82]">{product.brand}</div><div className="mono mt-2 break-all text-[10px] text-[#728479]">{product.productId}</div></div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <span className={"rounded-full px-2 py-1 text-[9px] font-extrabold " + (active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{active ? "ACTIVE" : "EXPIRED"}</span>
-                    {product.onchainVerified === false && <span className="rounded-full bg-[#fff7e8] px-2 py-1 text-[8px] font-extrabold text-[#9a6925]">SYNC PENDING</span>}
+                    {product.onchainVerified === false && <span className="rounded-full bg-[#fff7e8] px-2 py-1 text-[8px] font-extrabold text-[#9a6925]">VERIFYING ON-CHAIN</span>}
                   </div>
                 </div>
                 <div className="mt-4 grid grid-cols-2 gap-3 text-[10px]">
@@ -802,7 +802,7 @@ export default function MySureTagDashboard() {
             })}
           </div>
 
-          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[10px] leading-5 text-[#819087]"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-[#278257]"/> Products are discovered from X Layer registration events where this wallet is the indexed seller. Inventory scanning is read-only and does not spend gas.</div>
+          <div className="mt-4 flex items-start gap-2 rounded-xl bg-[#f5f8f5] p-3 text-[10px] leading-5 text-[#819087]"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-[#278257]"/> Products are saved in your seller inventory as soon as registration metadata is accepted. Their on-chain receipts are verified automatically in the background; a temporary verification delay does not remove a saved product.</div>
         </section>}
 
         {activeSection === "received" && <div className="mt-5 grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
