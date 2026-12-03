@@ -1,6 +1,5 @@
 import {
-  createPublicClient, defineChain, http, parseEventLogs,
-  type Hex,
+  createPublicClient, defineChain, http, type Address, type Hex,
 } from "viem";
 
 const X_LAYER = defineChain({
@@ -10,30 +9,35 @@ const X_LAYER = defineChain({
   rpcUrls: { default: { http: [process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech"] } },
 });
 
-const REGISTRATION_EVENT_ABI = [{
-  type: "event",
-  name: "WarrantyRegistered",
-  anonymous: false,
-  inputs: [
-    { name: "productId", type: "bytes32", indexed: true },
-    { name: "seller", type: "address", indexed: true },
-    { name: "owner", type: "address", indexed: true },
-    { name: "purchasedAt", type: "uint64", indexed: false },
-    { name: "expiresAt", type: "uint64", indexed: false },
-    { name: "metadataHash", type: "bytes32", indexed: false },
-  ],
+const WARRANTY_ABI = [{
+  type: "function",
+  name: "getWarranty",
+  stateMutability: "view",
+  inputs: [{ name: "productId", type: "bytes32" }],
+  outputs: [{
+    name: "warranty",
+    type: "tuple",
+    components: [
+      { name: "seller", type: "address" },
+      { name: "owner", type: "address" },
+      { name: "purchasedAt", type: "uint64" },
+      { name: "expiresAt", type: "uint64" },
+      { name: "metadataHash", type: "bytes32" },
+      { name: "exists", type: "bool" },
+    ],
+  }],
 }] as const;
 
 const client = createPublicClient({
   chain: X_LAYER,
   transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", {
-    timeout: 10_000,
+    timeout: 12_000,
     retryCount: 0,
   }),
 });
 
 export type RegistrationProof = {
-  txHash: string;
+  txHash?: string;
   registry: string;
   seller: string;
   owner: string;
@@ -43,36 +47,28 @@ export type RegistrationProof = {
   metadataHash: string;
 };
 
-// Uses the transaction receipt as the proof source. It normally contains the
-// sender, destination and logs, so one RPC request is enough to verify a record.
+// Read the canonical registry state instead of relying on receipt RPC extensions
+// (some public X Layer endpoints omit receipt from/to fields or throttle log calls).
+// A product is verified only when every stored field matches the on-chain warranty.
 export async function verifyRegistrationProof(input: RegistrationProof): Promise<boolean> {
-  const receipt: any = await client.getTransactionReceipt({ hash: input.txHash as Hex });
-  if (!receipt || receipt.status !== "success") return false;
-
-  let from = receipt.from as string | undefined;
-  let to = receipt.to as string | null | undefined;
-  // Keep compatibility with RPCs that omit sender/destination on receipts.
-  if (!from || !to) {
-    const transaction = await client.getTransaction({ hash: input.txHash as Hex });
-    from = transaction.from;
-    to = transaction.to;
-  }
-  if (!to || to.toLowerCase() !== input.registry.toLowerCase()) return false;
-  if (!from || from.toLowerCase() !== input.seller.toLowerCase()) return false;
-
-  const events = parseEventLogs({
-    abi: REGISTRATION_EVENT_ABI,
-    logs: receipt.logs.filter((log: any) => log.address.toLowerCase() === input.registry.toLowerCase()),
-    eventName: "WarrantyRegistered",
-    strict: false,
+  const warranty: any = await client.readContract({
+    address: input.registry as Address,
+    abi: WARRANTY_ABI,
+    functionName: "getWarranty",
+    args: [input.productHash as Hex],
   });
 
-  return events.some(event =>
-    event.args.productId?.toLowerCase() === input.productHash.toLowerCase() &&
-    event.args.seller?.toLowerCase() === input.seller.toLowerCase() &&
-    event.args.owner?.toLowerCase() === input.owner.toLowerCase() &&
-    Number(event.args.purchasedAt) === input.purchasedAt &&
-    Number(event.args.expiresAt) === input.expiresAt &&
-    event.args.metadataHash?.toLowerCase() === input.metadataHash.toLowerCase()
-  );
+  const seller = (Array.isArray(warranty) ? warranty[0] : warranty.seller) as string;
+  const owner = (Array.isArray(warranty) ? warranty[1] : warranty.owner) as string;
+  const purchasedAt = Number(Array.isArray(warranty) ? warranty[2] : warranty.purchasedAt);
+  const expiresAt = Number(Array.isArray(warranty) ? warranty[3] : warranty.expiresAt);
+  const metadataHash = (Array.isArray(warranty) ? warranty[4] : warranty.metadataHash) as string;
+  const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
+
+  return exists &&
+    seller?.toLowerCase() === input.seller.toLowerCase() &&
+    owner?.toLowerCase() === input.owner.toLowerCase() &&
+    purchasedAt === input.purchasedAt &&
+    expiresAt === input.expiresAt &&
+    metadataHash?.toLowerCase() === input.metadataHash.toLowerCase();
 }
