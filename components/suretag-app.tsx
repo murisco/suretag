@@ -229,6 +229,7 @@ export default function SureTagApp() {
   const [error, setError] = useState("");
   const [claimError, setClaimError] = useState("");
   const claimErrorRef = useRef<HTMLDivElement | null>(null);
+  const errorRef = useRef<HTMLDivElement | null>(null);
   const [record, setRecord] = useState<ProductRecord | null>(null);
   const [lookupValue, setLookupValue] = useState("");
   const [lookupFeedback, setLookupFeedback] = useState<{ message: string; success: boolean } | null>(null);
@@ -353,6 +354,15 @@ export default function SureTagApp() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [lookupFeedback]);
+
+  useEffect(() => {
+    if (!error) return;
+    const frame = window.requestAnimationFrame(() => {
+      errorRef.current?.focus({ preventScroll: true });
+      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [error]);
 
   useEffect(() => {
     if (!claimError) return;
@@ -526,7 +536,7 @@ export default function SureTagApp() {
       const country = getCountryOption(sellerCountryCode);
       if (!country) throw new Error("Choose a valid seller country.");
       const priceAmount = productPrice.trim();
-      if (!/^(?:0|[1-9]\\d{0,21})(?:\\.\\d{1,8})?$/.test(priceAmount)) {
+      if (!/^(?:0|[1-9]\d{0,21})(?:\.\d{1,8})?$/.test(priceAmount)) {
         throw new Error("Enter a valid product price using numbers only.");
       }
       const priceDecimals = priceAmount.includes(".") ? priceAmount.split(".")[1].length : 0;
@@ -1103,7 +1113,7 @@ export default function SureTagApp() {
       </section>
 
       {(error || notice) && <div className="container-shell mb-6">
-        {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+        {error && <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 outline-none">{error}</div>}
         {notice && <div role="status" className="rounded-xl border border-[#d5eadc] bg-[#f0faf3] px-4 py-3 text-sm text-[#226746]">{notice}</div>}
       </div>}
 
