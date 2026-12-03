@@ -17,8 +17,14 @@ type WorkerGlobal = typeof globalThis & {
 };
 
 function isRateLimit(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : String(error);
-  return /429|rate.?limit|too many requests|quota|request limit/i.test(text);
+  const messages: string[] = [];
+  let current: any = error;
+  for (let depth = 0; current && depth < 6; depth++) {
+    if (typeof current.message === "string") messages.push(current.message);
+    if (typeof current.shortMessage === "string") messages.push(current.shortMessage);
+    current = current.cause;
+  }
+  return /429|rate.?limit|too many requests|quota|request limit/i.test(messages.join(" "));
 }
 
 export function startProductReconciliationWorker(): void {
