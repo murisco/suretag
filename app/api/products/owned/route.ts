@@ -27,7 +27,7 @@ export async function POST(request: NextRequest) {
     const result = await getDb().query(
       `SELECT product_hash, product_id, product_name, brand, seller_address, owner_address,
               purchased_at, expires_at, metadata_hash, tx_hash,
-              seller_country_code, price_amount, currency_code
+              seller_country_code, price_amount, currency_code, onchain_verified
          FROM suretag_products
         WHERE lower(owner_address) = $1
         ORDER BY purchased_at DESC, created_at DESC
@@ -49,6 +49,7 @@ export async function POST(request: NextRequest) {
       sellerCountryCode: row.seller_country_code,
       priceAmount: row.price_amount === null ? null : String(row.price_amount),
       currencyCode: row.currency_code,
+      onchainVerified: row.onchain_verified !== false,
     }));
 
     return Response.json({ products, count: products.length });
