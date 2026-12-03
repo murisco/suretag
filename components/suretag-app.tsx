@@ -604,7 +604,9 @@ export default function SureTagApp() {
           });
           const metadataResult = await metadataResponse.json();
           if (!metadataResponse.ok) throw new Error(metadataResult.error || "Product details could not be saved.");
-          metadataMessage += " Product details saved to your seller inventory.";
+          metadataMessage += metadataResult.onchainVerified === false
+            ? " Product details saved to your seller inventory. X Layer verification is pending and will retry later."
+            : " Product details saved to your seller inventory and verified on X Layer.";
         } catch (metadataError) {
           metadataMessage += " Your on-chain registration is safe, but seller inventory details could not sync. The product remains saved in this browser.";
           console.error("SureTag seller product metadata sync error", metadataError);
