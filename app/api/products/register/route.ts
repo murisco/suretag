@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { isAddress } from "viem";
+import { isAddress, type Address } from "viem";
 import { consumeWalletChallenge, ensureClaimsSchema, getDb } from "@/lib/claims-db";
 import { getCountryOption } from "@/lib/country-currency";
 import { keccak256, stringToHex } from "viem";
