@@ -40,7 +40,8 @@ export function startProductReconciliationWorker(): void {
     let rateLimited = false;
 
     try {
-      if (!process.env.DATABASE_URL || !process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS) return;
+      const registry = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS;
+      if (!process.env.DATABASE_URL || !registry) return;
 
       await ensureClaimsSchema();
       const result = await getDb().query(
@@ -67,7 +68,7 @@ export function startProductReconciliationWorker(): void {
         try {
           const verified = await verifyRegistrationProof({
             txHash: row.tx_hash,
-            registry: process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS,
+            registry,
             seller: row.seller_address,
             owner: row.owner_address,
             productHash: row.product_hash,
