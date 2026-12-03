@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPublicClient, createWalletClient, custom, defineChain, hexToString, http, type Address, type Hex } from "viem";
+import { formatProductPrice, getCountryOption } from "@/lib/country-currency";
 import {
   ArrowLeft, ArrowRight, BadgeCheck, CheckCircle2, Clock3, ExternalLink,
   Inbox, LoaderCircle, LockKeyhole, PackageCheck, RefreshCw, Search, ShieldCheck, Wallet,
@@ -114,6 +115,9 @@ type RegisteredProduct = {
   expiresAt: number;
   metadataHash: string;
   txHash: string;
+  sellerCountryCode?: string | null;
+  priceAmount?: string | null;
+  currencyCode?: string | null;
 };
 
 type ProductInventoryCache = {
@@ -385,6 +389,9 @@ export default function MySureTagDashboard() {
           expiresAt: Number(item.expiresAt),
           metadataHash: String(item.metadataHash || ""),
           txHash: String(item.txHash || ""),
+          sellerCountryCode: typeof item.sellerCountryCode === "string" ? item.sellerCountryCode : null,
+          priceAmount: item.priceAmount === null || item.priceAmount === undefined ? null : String(item.priceAmount),
+          currencyCode: typeof item.currencyCode === "string" ? item.currencyCode : null,
         });
       }
       const sortProducts = () => Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
@@ -476,6 +483,9 @@ export default function MySureTagDashboard() {
             expiresAt: Number(Array.isArray(warranty) ? warranty[3] : warranty.expiresAt),
             metadataHash: String(Array.isArray(warranty) ? warranty[4] : warranty.metadataHash),
             txHash: String(log.transactionHash || saved?.txHash || ""),
+            sellerCountryCode: saved?.sellerCountryCode ?? null,
+            priceAmount: saved?.priceAmount === null || saved?.priceAmount === undefined ? null : String(saved.priceAmount),
+            currencyCode: saved?.currencyCode ?? null,
           } satisfies RegisteredProduct;
         });
         return verified.filter((product): product is RegisteredProduct => product !== null);
@@ -627,7 +637,7 @@ export default function MySureTagDashboard() {
               const active = product.expiresAt * 1000 >= Date.now();
               return <article key={product.hash} className="rounded-xl border border-[#e4ece6] bg-white p-4">
                 <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-sm font-extrabold text-[#294535]">{product.productName}</div><div className="mt-1 truncate text-[11px] text-[#7c8c82]">{product.brand}</div><div className="mono mt-2 break-all text-[10px] text-[#728479]">{product.productId}</div></div><span className={"shrink-0 rounded-full px-2 py-1 text-[9px] font-extrabold " + (active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{active ? "ACTIVE" : "EXPIRED"}</span></div>
-                <div className="mt-4 grid grid-cols-2 gap-3 text-[10px]"><div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Purchase date</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.purchasedAt * 1000).toLocaleDateString()}</div></div><div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Warranty expiry</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.expiresAt * 1000).toLocaleDateString()}</div></div><div className="col-span-2 rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Registered by seller</div><div className="mono mt-1 font-bold text-[#314b3b]">{shortAddress(product.sellerAddress)}</div></div></div>
+                <div className="mt-4 grid grid-cols-2 gap-3 text-[10px]"><div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Purchase date</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.purchasedAt * 1000).toLocaleDateString()}</div></div><div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Warranty expiry</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.expiresAt * 1000).toLocaleDateString()}</div></div><div className="col-span-2 rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Registered by seller</div><div className="mono mt-1 font-bold text-[#314b3b]">{shortAddress(product.sellerAddress)}</div></div>{product.sellerCountryCode && <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Seller country</div><div className="mt-1 font-bold text-[#314b3b]">{getCountryOption(product.sellerCountryCode)?.name || product.sellerCountryCode}</div></div>}{product.priceAmount !== null && product.priceAmount !== undefined && product.currencyCode && <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Price at registration</div><div className="mt-1 font-bold text-[#314b3b]">{formatProductPrice(product.priceAmount, product.currencyCode)}</div></div>}</div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><a href={"/?product=" + encodeURIComponent(product.productId)} className="text-[10px] font-extrabold text-[#187b50]">View warranty <ArrowRight size={12}/></a>{product.txHash && <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + product.txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[10px] font-bold text-[#187b50]">Registration transaction <ExternalLink size={11}/></a>}</div>
               </article>;
             })}
@@ -680,6 +690,8 @@ export default function MySureTagDashboard() {
                   <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Purchased</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.purchasedAt * 1000).toLocaleDateString()}</div></div>
                   <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Expires</div><div className="mt-1 font-bold text-[#314b3b]">{new Date(product.expiresAt * 1000).toLocaleDateString()}</div></div>
                   <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Seller wallet</div><div className="mono mt-1 font-bold text-[#314b3b]" title={product.sellerAddress}>{shortAddress(product.sellerAddress)}</div></div>
+                  {product.sellerCountryCode && <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Seller country</div><div className="mt-1 font-bold text-[#314b3b]">{getCountryOption(product.sellerCountryCode)?.name || product.sellerCountryCode}</div></div>}
+                  {product.priceAmount !== null && product.priceAmount !== undefined && product.currencyCode && <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Price at registration</div><div className="mt-1 font-bold text-[#314b3b]">{formatProductPrice(product.priceAmount, product.currencyCode)}</div></div>}
                 </div>
                 {product.txHash && <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + product.txHash} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold text-[#187b50]">View registration transaction <ExternalLink size={12}/></a>}
               </article>;
