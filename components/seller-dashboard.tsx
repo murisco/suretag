@@ -27,7 +27,10 @@ const X_LAYER = defineChain({
 });
 
 const REGISTRY_ADDRESS = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
-const publicClient = createPublicClient({ chain: X_LAYER, transport: http() });
+const publicClient = createPublicClient({
+  chain: X_LAYER,
+  transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", { timeout: 15_000, retryCount: 0 }),
+});
 const WARRANTY_REGISTERED_EVENT = {
   type: "event",
   name: "WarrantyRegistered",
@@ -58,7 +61,7 @@ const PRODUCT_SCAN_START_TIMESTAMP = Math.floor(Date.UTC(2026, 10, 30, 0, 0, 0) 
 const PRODUCT_SCAN_WINDOW = 10_000n;
 const PRODUCT_LOG_CHUNK = 100n;
 const PRODUCT_LOG_CONCURRENCY = 1;
-const PRODUCT_CACHE_VERSION = 2;
+const PRODUCT_CACHE_VERSION = 3;
 
 async function mapConcurrent<T, R>(
   items: T[],
@@ -121,7 +124,7 @@ type RegisteredProduct = {
 };
 
 type ProductInventoryCache = {
-  version: 2;
+  version: 3;
   products: RegisteredProduct[];
   startBlock: string | null;
   nextOlderToBlock: string | null;
@@ -354,39 +357,70 @@ export default function MySureTagDashboard() {
     setProductsLoading(true);
     setProductsError("");
     setProductsNotice("");
-    setProductsProgress("Preparing your seller inventory…");
+    setProductsProgress("Loading your saved seller inventory…");
+
+    const cacheKey = "suretag-seller-products-v3:" + address.toLowerCase();
+    let cache: ProductInventoryCache | null = null;
+
+    const errorText = (error: unknown) => {
+      const messages: string[] = [];
+      let current: any = error;
+      for (let depth = 0; current && depth < 6; depth++) {
+        if (typeof current.message === "string") messages.push(current.message);
+        if (typeof current.shortMessage === "string") messages.push(current.shortMessage);
+        current = current.cause;
+      }
+      return messages.join(" ");
+    };
+    const isTemporaryRpcError = (error: unknown) =>
+      /429|rate.?limit|too many requests|temporarily unavailable|timeout|timed out|502|503|504|network error|fetch failed/i.test(errorText(error));
+    const isRangeLimitError = (error: unknown) =>
+      /block range|range.*(large|limit|exceed)|too many results|response size|query returned more than/i.test(errorText(error));
+    const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+    async function withRpcBackoff<T>(label: string, request: () => Promise<T>): Promise<T> {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await request();
+        } catch (error) {
+          if (!isTemporaryRpcError(error) || attempt >= 3) throw error;
+          const delay = Math.min(750 * (2 ** attempt), 6_000) + Math.floor(Math.random() * 350);
+          setProductsProgress("X Layer is busy. Retrying " + label + " in " + Math.ceil(delay / 1000) + "s…");
+          await pause(delay);
+        }
+      }
+    }
 
     try {
-      const cacheKey = "suretag-seller-products-v2:" + address.toLowerCase();
-      let cache: ProductInventoryCache | null = null;
       try {
         const raw = localStorage.getItem(cacheKey);
         if (raw) {
           const parsed = JSON.parse(raw) as ProductInventoryCache;
           if (parsed.version === PRODUCT_CACHE_VERSION && Array.isArray(parsed.products)) cache = parsed;
         }
-      } catch { /* An invalid browser cache is rebuilt from X Layer. */ }
+      } catch {
+        // A bad or unavailable cache must never prevent the server inventory from loading.
+      }
 
-      // Load database-backed verified records immediately. Chain history is a best-effort enrichment pass.
-      let merged = new Map<string, RegisteredProduct>();
+      const merged = new Map<string, RegisteredProduct>();
       for (const item of cache?.products || []) merged.set(item.hash.toLowerCase(), item);
 
       const metadataResult = await signedRequest(address, "seller-products", "/api/products/list");
       const metadataRows = Array.isArray(metadataResult.products) ? metadataResult.products : [];
-      const metadataByHash = new Map<string, any>(
-        metadataRows.map((item: any) => [String(item.productHash).toLowerCase(), item])
-      );
+      const metadataByHash = new Map<string, any>();
       for (const item of metadataRows) {
-        const hash = String(item.productHash).toLowerCase() as Hex;
+        const hash = String(item.productHash || "").toLowerCase();
+        if (!/^0x[0-9a-f]{64}$/.test(hash)) continue;
+        metadataByHash.set(hash, item);
         merged.set(hash, {
-          hash,
-          productId: String(item.productId),
+          hash: hash as Hex,
+          productId: String(item.productId || hash),
           productName: String(item.productName || "Registered product"),
           brand: String(item.brand || "Product details not available"),
-          sellerAddress: String(item.sellerAddress),
-          ownerAddress: String(item.ownerAddress),
-          purchasedAt: Number(item.purchasedAt),
-          expiresAt: Number(item.expiresAt),
+          sellerAddress: String(item.sellerAddress || address),
+          ownerAddress: String(item.ownerAddress || ""),
+          purchasedAt: Number(item.purchasedAt || 0),
+          expiresAt: Number(item.expiresAt || 0),
           metadataHash: String(item.metadataHash || ""),
           txHash: String(item.txHash || ""),
           sellerCountryCode: typeof item.sellerCountryCode === "string" ? item.sellerCountryCode : null,
@@ -394,152 +428,157 @@ export default function MySureTagDashboard() {
           currencyCode: typeof item.currencyCode === "string" ? item.currencyCode : null,
         });
       }
-      const sortProducts = () => Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
-      setProducts(sortProducts());
-      setProductsLoaded(true);
 
-      const latest = await publicClient.getBlockNumber();
-      let startBlock = cache?.startBlock ? BigInt(cache.startBlock) : null;
-      let nextOlderToBlock = cache?.nextOlderToBlock === null
-        ? null
-        : cache?.nextOlderToBlock ? BigInt(cache.nextOlderToBlock) : latest;
-      let lastScannedBlock = cache?.lastScannedBlock ? BigInt(cache.lastScannedBlock) : null;
+      const sortProducts = () =>
+        Array.from(merged.values()).sort((a, b) => b.purchasedAt - a.purchasedAt);
+      const publishProducts = () => {
+        const sorted = sortProducts();
+        setProducts(sorted);
+        setProductsLoaded(true);
+        return sorted;
+      };
 
-      if (startBlock === null) {
-        setProductsProgress("Finding the registry's first block…");
-        startBlock = await findBlockAtTimestamp(PRODUCT_SCAN_START_TIMESTAMP, latest);
-      }
+      // Server-verified metadata is the primary inventory. Publish it before chain reconciliation.
+      publishProducts();
 
-      const saveCache = (nextOlder: bigint | null, lastScanned: bigint) => {
+      const latest = await withRpcBackoff("the latest X Layer block", () => publicClient.getBlockNumber());
+      const cachedLastScanned = cache?.lastScannedBlock ? BigInt(cache.lastScannedBlock) : null;
+      const firstScanFrom = latest > PRODUCT_SCAN_WINDOW ? latest - PRODUCT_SCAN_WINDOW + 1n : 0n;
+      let from = cachedLastScanned === null ? firstScanFrom : cachedLastScanned + 1n;
+      let scannedThrough = cachedLastScanned ?? (from - 1n);
+      const startBlock = cache?.startBlock ? BigInt(cache.startBlock) : firstScanFrom;
+
+      const saveCache = (lastScanned: bigint) => {
         const value: ProductInventoryCache = {
           version: PRODUCT_CACHE_VERSION,
           products: sortProducts(),
-          startBlock: startBlock!.toString(),
-          nextOlderToBlock: nextOlder === null ? null : nextOlder.toString(),
+          startBlock: startBlock.toString(),
+          nextOlderToBlock: null,
           lastScannedBlock: lastScanned.toString(),
         };
-        try { localStorage.setItem(cacheKey, JSON.stringify(value)); } catch { /* Cache is optional. */ }
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(value));
+        } catch {
+          // Browser storage is optional; verified server records remain available.
+        }
       };
 
-      const mergeDiscovered = (items: RegisteredProduct[]) => {
-        for (const item of items) merged.set(item.hash.toLowerCase(), item);
-        const sorted = sortProducts();
-        setProducts(sorted);
-        return sorted.length;
-      };
+      const addLogs = (logs: any[]) => {
+        for (const log of logs) {
+          const args = log.args as any;
+          const hash = String(args?.productId || "").toLowerCase();
+          if (!/^0x[0-9a-f]{64}$/.test(hash)) continue;
 
-      const scanRange = async (rangeFrom: bigint, rangeTo: bigint) => {
-        const ranges: { fromBlock: bigint; toBlock: bigint }[] = [];
-        for (let start = rangeFrom; start <= rangeTo; start += PRODUCT_LOG_CHUNK) {
-          const end = start + PRODUCT_LOG_CHUNK - 1n > rangeTo ? rangeTo : start + PRODUCT_LOG_CHUNK - 1n;
-          ranges.push({ fromBlock: start, toBlock: end });
-        }
-        const logBatches = await mapConcurrent(ranges, PRODUCT_LOG_CONCURRENCY, range =>
-          publicClient.getLogs({
-            address: REGISTRY_ADDRESS,
-            event: WARRANTY_REGISTERED_EVENT,
-            args: { seller: address },
-            fromBlock: range.fromBlock,
-            toBlock: range.toBlock,
-          })
-        );
-        const uniqueLogs = new Map<string, any>();
-        for (const log of logBatches.flat()) {
-          const hash = String(log.args.productId).toLowerCase();
-          if (!uniqueLogs.has(hash)) uniqueLogs.set(hash, log);
-        }
-        const candidates = Array.from(uniqueLogs.values());
-        const verified = await mapConcurrent<any, RegisteredProduct | null>(candidates, 1, async log => {
-          const hash = String(log.args.productId) as Hex;
-          const warranty: any = await publicClient.readContract({
-            address: REGISTRY_ADDRESS!,
-            abi: WARRANTY_ABI,
-            functionName: "getWarranty",
-            args: [hash],
-          });
-          const seller = String(Array.isArray(warranty) ? warranty[0] : warranty.seller || "");
-          const exists = Boolean(Array.isArray(warranty) ? warranty[5] : warranty.exists);
-          if (!exists || seller.toLowerCase() !== address.toLowerCase()) return null;
+          const saved = metadataByHash.get(hash);
+          const existing = merged.get(hash);
           let decoded = "";
-          try { decoded = hexToString(hash).replaceAll(String.fromCharCode(0), "").trim(); } catch { /* Legacy IDs are hashes, not text. */ }
+          try {
+            decoded = hexToString(hash as Hex).replaceAll(String.fromCharCode(0), "").trim();
+          } catch {
+            // Older product IDs may be opaque bytes32 values.
+          }
           const readableId = /^STG-[A-Z0-9-]{4,40}$/.test(decoded);
-          const serial = readableId ? decoded : hash;
-          const saved = metadataByHash.get(hash.toLowerCase());
+          const productId = String(saved?.productId || existing?.productId || (readableId ? decoded : hash));
           let localMeta: { name?: string; brand?: string } = {};
           if (readableId) {
             try {
-              const local = localStorage.getItem("suretag-meta-" + serial);
+              const local = localStorage.getItem("suretag-meta-" + productId);
               if (local) localMeta = JSON.parse(local);
-            } catch { /* Optional browser-local metadata. */ }
+            } catch {
+              // Local metadata is optional; the on-chain event remains authoritative for warranty fields.
+            }
           }
-          return {
-            hash,
-            productId: saved?.productId || serial,
-            productName: saved?.productName || localMeta.name || "Registered product",
-            brand: saved?.brand || localMeta.brand || "Product details not available",
-            sellerAddress: seller,
-            ownerAddress: String(Array.isArray(warranty) ? warranty[1] : warranty.owner),
-            purchasedAt: Number(Array.isArray(warranty) ? warranty[2] : warranty.purchasedAt),
-            expiresAt: Number(Array.isArray(warranty) ? warranty[3] : warranty.expiresAt),
-            metadataHash: String(Array.isArray(warranty) ? warranty[4] : warranty.metadataHash),
-            txHash: String(log.transactionHash || saved?.txHash || ""),
-            sellerCountryCode: saved?.sellerCountryCode ?? null,
-            priceAmount: saved?.priceAmount === null || saved?.priceAmount === undefined ? null : String(saved.priceAmount),
-            currencyCode: saved?.currencyCode ?? null,
-          } satisfies RegisteredProduct;
-        });
-        return verified.filter((product): product is RegisteredProduct => product !== null);
+
+          merged.set(hash, {
+            hash: hash as Hex,
+            productId,
+            productName: String(saved?.productName || existing?.productName || localMeta.name || "Registered product"),
+            brand: String(saved?.brand || existing?.brand || localMeta.brand || "Product details not available"),
+            sellerAddress: String(args.seller || saved?.sellerAddress || existing?.sellerAddress || address),
+            ownerAddress: String(args.owner || saved?.ownerAddress || existing?.ownerAddress || ""),
+            purchasedAt: Number(args.purchasedAt ?? saved?.purchasedAt ?? existing?.purchasedAt ?? 0),
+            expiresAt: Number(args.expiresAt ?? saved?.expiresAt ?? existing?.expiresAt ?? 0),
+            metadataHash: String(args.metadataHash || saved?.metadataHash || existing?.metadataHash || ""),
+            txHash: String(log.transactionHash || saved?.txHash || existing?.txHash || ""),
+            sellerCountryCode: saved?.sellerCountryCode ?? existing?.sellerCountryCode ?? null,
+            priceAmount: saved?.priceAmount === null || saved?.priceAmount === undefined
+              ? (existing?.priceAmount ?? null)
+              : String(saved.priceAmount),
+            currencyCode: saved?.currencyCode ?? existing?.currencyCode ?? null,
+          });
+        }
+        publishProducts();
       };
 
-      // Refresh anything registered after the previous complete scan.
-      if (lastScannedBlock !== null && latest > lastScannedBlock) {
-        let from = lastScannedBlock + 1n;
+      // Scan only recent/unseen history. A first visit is bounded to the most recent
+      // PRODUCT_SCAN_WINDOW blocks; older inventory comes from the verified database.
+      // This avoids hundreds of tiny eth_getLogs requests on every refresh.
+      const MIN_LOG_RANGE = 500n;
+      const scanRange = async (rangeFrom: bigint, rangeTo: bigint): Promise<void> => {
+        try {
+          const logs = await withRpcBackoff(
+            "registration history",
+            () => publicClient.getLogs({
+              address: REGISTRY_ADDRESS,
+              event: WARRANTY_REGISTERED_EVENT,
+              args: { seller: address },
+              fromBlock: rangeFrom,
+              toBlock: rangeTo,
+            }),
+          );
+          addLogs(logs);
+          scannedThrough = rangeTo;
+          saveCache(scannedThrough);
+        } catch (error) {
+          const span = rangeTo - rangeFrom + 1n;
+          if ((isTemporaryRpcError(error) || isRangeLimitError(error)) && span > MIN_LOG_RANGE) {
+            const middle = rangeFrom + (span / 2n) - 1n;
+            await scanRange(rangeFrom, middle);
+            await scanRange(middle + 1n, rangeTo);
+            return;
+          }
+          throw error;
+        }
+      };
+
+      try {
         while (from <= latest) {
           const to = from + PRODUCT_SCAN_WINDOW - 1n > latest ? latest : from + PRODUCT_SCAN_WINDOW - 1n;
-          const found = await scanRange(from, to);
-          const count = mergeDiscovered(found);
-          lastScannedBlock = to;
-          setProductsProgress(`Checking new registrations… ${count} product records loaded.`);
-          saveCache(nextOlderToBlock, lastScannedBlock);
+          setProductsProgress("Checking recent X Layer registrations… " + sortProducts().length + " records loaded.");
+          await scanRange(from, to);
           from = to + 1n;
         }
-      } else if (lastScannedBlock === null) {
-        lastScannedBlock = latest;
-      }
-
-      // First visit: automatically walk back through every block since before deployment.
-      // Later visits: resume any incomplete history scan without another manual click.
-      let cursor = nextOlderToBlock;
-      let scannedBlocks = 0n;
-      const totalHistoryBlocks = latest >= startBlock ? latest - startBlock + 1n : 0n;
-      while (cursor !== null && cursor >= startBlock) {
-        const windowTo = cursor;
-        const windowFrom = windowTo - startBlock + 1n > PRODUCT_SCAN_WINDOW
-          ? windowTo - PRODUCT_SCAN_WINDOW + 1n
-          : startBlock;
-        const found = await scanRange(windowFrom, windowTo);
-        const count = mergeDiscovered(found);
-        scannedBlocks += windowTo - windowFrom + 1n;
-        const nextCursor = windowFrom > startBlock ? windowFrom - 1n : null;
-        saveCache(nextCursor, lastScannedBlock);
-        setProductsProgress(
-          `Scanned ${Number(scannedBlocks).toLocaleString()} of ${Number(totalHistoryBlocks).toLocaleString()} historical blocks · ${count} products found`
+        // The cursor advances only after every sub-range up to this block succeeds.
+        saveCache(scannedThrough);
+        setProductsProgress("");
+        const count = sortProducts().length;
+        setProductsNotice(
+          count
+            ? "Showing " + count + " registered product record" + (count === 1 ? "" : "s") + ". Saved inventory loaded; recent X Layer registrations reconciled."
+            : "No products were found for this seller wallet."
         );
-        cursor = nextCursor;
+      } catch (scanError) {
+        // Keep every server/cache record visible and checkpoint only completed ranges.
+        saveCache(scannedThrough);
+        setProductsProgress("");
+        setProductsNotice(
+          sortProducts().length
+            ? "Your saved products are available. X Layer is temporarily rate-limiting history checks, so some on-chain records may take another refresh to appear."
+            : "X Layer is temporarily rate-limiting product history. Please refresh again shortly."
+        );
+        console.warn("SureTag seller inventory chain reconciliation paused", errorText(scanError));
       }
-
-      // Mark this chain height as the latest fully checked point.
-      saveCache(null, latest);
-      setProductsLoaded(true);
-      setProductsProgress("");
-      setProductsNotice(
-        merged.size
-          ? `Found ${merged.size} warranty record${merged.size === 1 ? "" : "s"} registered by this seller wallet. Full registration history checked.`
-          : "No products were registered by this seller wallet in the registry's history."
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not load registered products.";
+      setProductsError(
+        /429|rate.?limit|too many requests/i.test(errorText(error))
+          ? "X Layer is temporarily limiting requests. Your saved products are still shown; refresh again shortly."
+          : message
       );
-    } catch (e) {
-      setProductsError(e instanceof Error ? e.message : "Could not load registered products. Please retry.");
-      setProductsProgress("The scan stopped. Your saved results are kept; tap Refresh products to resume.");
+      setProductsProgress("");
+      if (products.length > 0) {
+        setProductsNotice("Showing the saved product records available for this wallet.");
+      }
     } finally {
       setProductsLoading(false);
     }
