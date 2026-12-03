@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
               price_amount, currency_code
          FROM suretag_products
         WHERE upper(product_id) = $1
+          AND onchain_verified = true
         LIMIT 1`,
       [productId]
     );
