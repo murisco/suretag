@@ -30,6 +30,7 @@ export async function POST(request: NextRequest) {
               seller_country_code, price_amount, currency_code, onchain_verified
          FROM suretag_products
         WHERE lower(owner_address) = $1
+          AND onchain_verified = true
         ORDER BY purchased_at DESC, created_at DESC
         LIMIT 500`,
       [address.toLowerCase()]
