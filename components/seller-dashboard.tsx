@@ -121,6 +121,7 @@ type RegisteredProduct = {
   sellerCountryCode?: string | null;
   priceAmount?: string | null;
   currencyCode?: string | null;
+  onchainVerified?: boolean;
 };
 
 type ProductInventoryCache = {
@@ -454,6 +455,7 @@ export default function MySureTagDashboard() {
             sellerCountryCode: typeof item.sellerCountryCode === "string" ? item.sellerCountryCode : null,
             priceAmount: item.priceAmount === null || item.priceAmount === undefined ? null : String(item.priceAmount),
             currencyCode: item.currencyCode,
+            onchainVerified: item.onchainVerified !== false,
           });
         }
         publishProducts();
@@ -528,6 +530,7 @@ export default function MySureTagDashboard() {
               ? (existing?.priceAmount ?? null)
               : String(saved.priceAmount),
             currencyCode: saved?.currencyCode ?? existing?.currencyCode ?? null,
+            onchainVerified: true,
           });
         }
         publishProducts();
@@ -589,8 +592,8 @@ export default function MySureTagDashboard() {
         setProductsProgress("");
         setProductsNotice(
           sortProducts().length
-            ? "Your saved products are available. X Layer is temporarily rate-limiting history checks, so some on-chain records may take another refresh to appear."
-            : "X Layer is temporarily rate-limiting product history. Please refresh again shortly."
+            ? "Your saved seller inventory is available. X Layer history is temporarily rate-limited; saved products remain searchable and on-chain verification can be retried later."
+            : "No saved products were found. X Layer history is temporarily rate-limited; please retry the on-chain check shortly."
         );
         console.warn("SureTag seller inventory chain reconciliation paused", errorText(scanError));
       }
@@ -727,7 +730,7 @@ export default function MySureTagDashboard() {
 
         {activeSection === "registered" && <section className="mt-5 panel min-w-0 p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><div className="font-extrabold text-[#244333]">Registered products</div><div className="mt-1 text-[11px] text-[#87958c]">{products.length} product record{products.length === 1 ? "" : "s"} discovered on X Layer</div></div>
+            <div><div className="font-extrabold text-[#244333]">Registered products</div><div className="mt-1 text-[11px] text-[#87958c]">{products.length} product record{products.length === 1 ? "" : "s"} saved in your seller inventory</div></div>
             <button onClick={() => void discoverProducts()} disabled={productsLoading || !address || chainId !== 196} className="btn-primary text-xs disabled:opacity-50"><RefreshCw size={14}/>{productsLoading ? "Scanning…" : productsLoaded ? "Refresh products" : "Load products"}</button>
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
@@ -748,7 +751,10 @@ export default function MySureTagDashboard() {
               return <article key={product.hash} className="rounded-xl border border-[#e4ece6] bg-white p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0"><div className="truncate text-sm font-extrabold text-[#294535]">{product.productName}</div><div className="mt-1 truncate text-[11px] text-[#7c8c82]">{product.brand}</div><div className="mono mt-2 break-all text-[10px] text-[#728479]">{product.productId}</div></div>
-                  <span className={"shrink-0 rounded-full px-2 py-1 text-[9px] font-extrabold " + (active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{active ? "ACTIVE" : "EXPIRED"}</span>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className={"rounded-full px-2 py-1 text-[9px] font-extrabold " + (active ? "bg-[#e8f7ed] text-[#16774a]" : "bg-[#fff1e8] text-[#ab5728]")}>{active ? "ACTIVE" : "EXPIRED"}</span>
+                    {product.onchainVerified === false && <span className="rounded-full bg-[#fff7e8] px-2 py-1 text-[8px] font-extrabold text-[#9a6925]">SYNC PENDING</span>}
+                  </div>
                 </div>
                 <div className="mt-4 grid grid-cols-2 gap-3 text-[10px]">
                   <div className="rounded-lg bg-[#f5f8f5] p-2"><div className="text-[#8a9890]">Customer wallet</div><div className="mono mt-1 font-bold text-[#314b3b]" title={product.ownerAddress}>{shortAddress(product.ownerAddress)}</div></div>
