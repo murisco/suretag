@@ -398,8 +398,22 @@ export default function MySureTagDashboard() {
         if (raw) {
           const parsed = JSON.parse(raw) as ProductInventoryCache;
           if (parsed.version === PRODUCT_CACHE_VERSION && Array.isArray(parsed.products)) cache = parsed;
-        }
-      } catch {
+        } else {
+          // Keep previously discovered records, but rebuild the old scan cursor.
+          const legacyRaw = localStorage.getItem("suretag-seller-products-v2:" + address.toLowerCase());
+          if (legacyRaw) {
+            const legacy = JSON.parse(legacyRaw);
+            if (legacy.version === 2 && Array.isArray(legacy.products)) {
+              cache = {
+                version: PRODUCT_CACHE_VERSION,
+                products: legacy.products,
+                startBlock: "0",
+                nextOlderToBlock: null,
+                lastScannedBlock: null,
+              };
+            }
+          }
+        }      } catch {
         // A bad or unavailable cache must never prevent the server inventory from loading.
       }
 
@@ -543,6 +557,7 @@ export default function MySureTagDashboard() {
           if ((isTemporaryRpcError(error) || isRangeLimitError(error)) && span > MIN_LOG_RANGE) {
             const middle = rangeFrom + (span / 2n) - 1n;
             await scanRange(rangeFrom, middle);
+            await pause(200);
             await scanRange(middle + 1n, rangeTo);
             return;
           }
