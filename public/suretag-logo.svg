@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 180" role="img" aria-labelledby="title desc">
+<title id="title">SureTag</title><desc id="desc">A shield with a verification check and tag loop beside the SureTag wordmark.</desc>
+<g transform="translate(5 0)">
+  <path d="M82 12 148 37v48c0 39-27 66-66 84C43 151 16 124 16 85V37z" fill="#0b4931"/>
+  <path d="M82 31 131 50v35c0 27-18 49-49 65-31-16-49-38-49-65V50z" fill="#fff"/>
+  <path d="M47 88 69 110 116 62" fill="none" stroke="#18a45e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M119 7h28l22 22v28l-30 19-29-29V16a9 9 0 0 1 9-9z" fill="#20ad68"/>
+  <circle cx="142" cy="29" r="6" fill="#fff"/>
+  <path d="M19 127c28 24 69 29 112 8" fill="none" stroke="#32c77d" stroke-width="8" stroke-linecap="round"/>
+</g>
+<text x="195" y="123" font-family="Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="88" font-weight="800" letter-spacing="-4" fill="#0b2118">Sure</text>
+<text x="382" y="123" font-family="Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="88" font-weight="800" letter-spacing="-4" fill="#169d58">Tag.</text>
+</svg>

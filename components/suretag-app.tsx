@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import {
   createPublicClient, createWalletClient, custom, defineChain, http,
   hexToString, isAddress, keccak256, stringToHex, toHex, type Address, type Hex
@@ -1059,9 +1060,8 @@ export default function SureTagApp() {
       </div>
 
       <header className="container-shell flex h-[76px] items-center justify-between">
-        <a href="#" className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-[13px] bg-[#126744] text-white shadow-lg shadow-emerald-950/10"><ShieldCheck size={22}/></span>
-          <span className="text-[19px] font-extrabold tracking-[-.04em]">suretag<span className="text-[#25a76c]">.</span></span>
+        <a href="#" aria-label="SureTag home" className="flex h-12 items-center">
+          <Image src="/suretag-logo.svg" alt="SureTag" width={620} height={180} priority className="h-10 w-auto max-w-[180px] object-contain" />
         </a>
         <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#5e7168] md:flex">
           <a href="#how-it-works" className="hover:text-[#126744]">How it works</a>
@@ -1331,7 +1331,7 @@ export default function SureTagApp() {
       </section>
 
       <footer className="container-shell flex flex-col justify-between gap-4 py-8 text-[10px] text-[#8a9990] sm:flex-row sm:items-center">
-        <div className="flex items-center gap-2"><span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#126744] text-white"><ShieldCheck size={14}/></span><strong className="text-[13px] tracking-tight text-[#315040]">suretag.</strong><span>Warranty records you can verify.</span></div>
+        <div className="flex items-center gap-2"><Image src="/suretag-icon.svg" alt="" aria-hidden width={28} height={28} className="h-7 w-7" /><strong className="text-[13px] tracking-tight text-[#315040]">SureTag.</strong><span>Warranty records you can verify.</span></div>
         <div className="flex flex-wrap items-center gap-5"><a href="https://github.com/murisco/suretag" target="_blank" rel="noreferrer" className="hover:text-[#126744]">GitHub</a><a href="https://github.com/NetLayerLabs/Cerebr" target="_blank" rel="noreferrer" className="hover:text-[#126744]">TapeOut circuit source</a><span>Built on X Layer · 2026</span></div>
       </footer>
     </main>
