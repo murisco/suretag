@@ -31,7 +31,6 @@ export function startProductReconciliationWorker(): void {
 
   const schedule = (delay: number) => {
     const timer = setTimeout(() => void runCycle(), delay);
-    // The worker must not keep the Railway process alive by itself.
     timer.unref?.();
   };
 
@@ -41,10 +40,7 @@ export function startProductReconciliationWorker(): void {
     let rateLimited = false;
 
     try {
-      if (!process.env.DATABASE_URL || !process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS) {
-        schedule(60_000);
-        return;
-      }
+      if (!process.env.DATABASE_URL || !process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS) return;
 
       await ensureClaimsSchema();
       const result = await getDb().query(
@@ -52,11 +48,22 @@ export function startProductReconciliationWorker(): void {
                 purchased_at, expires_at, metadata_hash, tx_hash
            FROM suretag_products
           WHERE onchain_verified = false
-          ORDER BY created_at ASC
+            AND (
+              onchain_verification_attempted_at IS NULL
+              OR onchain_verification_attempted_at < now() - interval '60 seconds'
+            )
+          ORDER BY onchain_verification_attempted_at ASC NULLS FIRST, created_at ASC
           LIMIT 3`
       );
 
       for (const row of result.rows as PendingRegistration[]) {
+        // Cool down each row before the RPC call. This prevents repeated requests
+        // from starving older registrations when X Layer is throttling requests.
+        await getDb().query(
+          "UPDATE suretag_products SET onchain_verification_attempted_at = now() WHERE product_hash = $1 AND onchain_verified = false",
+          [row.product_hash.toLowerCase()]
+        );
+
         try {
           const verified = await verifyRegistrationProof({
             txHash: row.tx_hash,
@@ -104,6 +111,5 @@ export function startProductReconciliationWorker(): void {
     }
   };
 
-  // Let the Next.js server finish starting before the first database/RPC pass.
   schedule(12_000);
 }
