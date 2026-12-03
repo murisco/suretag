@@ -1,33 +1,11 @@
 import { NextRequest } from "next/server";
-import {
-  createPublicClient, defineChain, http, isAddress, parseEventLogs,
-  type Address, type Hex,
-} from "viem";
+import { isAddress } from "viem";
 import { consumeWalletChallenge, ensureClaimsSchema, getDb } from "@/lib/claims-db";
 import { getCountryOption } from "@/lib/country-currency";
 import { keccak256, stringToHex } from "viem";
+import { verifyRegistrationProof } from "@/lib/product-verification";
 
 export const runtime = "nodejs";
-
-const X_LAYER = defineChain({
-  id: 196,
-  name: "X Layer",
-  nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 },
-  rpcUrls: { default: { http: [process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech"] } },
-});
-const REGISTRATION_EVENT_ABI = [{
-  type: "event",
-  name: "WarrantyRegistered",
-  anonymous: false,
-  inputs: [
-    { name: "productId", type: "bytes32", indexed: true },
-    { name: "seller", type: "address", indexed: true },
-    { name: "owner", type: "address", indexed: true },
-    { name: "purchasedAt", type: "uint64", indexed: false },
-    { name: "expiresAt", type: "uint64", indexed: false },
-    { name: "metadataHash", type: "bytes32", indexed: false },
-  ],
-}] as const;
 
 export async function POST(request: NextRequest) {
   let savedProductHash = "";
@@ -126,55 +104,46 @@ export async function POST(request: NextRequest) {
     savedSellerAddress = address.toLowerCase();
     savedTxHash = txHash.toLowerCase();
 
+    let onchainVerified = false;
     try {
-      const client = createPublicClient({ chain: X_LAYER, transport: http(
-        process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech",
-        { timeout: 12_000, retryCount: 0 }
-      ) });
-      const hash = txHash as Hex;
-      const [receipt, transaction] = await Promise.all([
-        client.getTransactionReceipt({ hash }),
-        client.getTransaction({ hash }),
-      ]);
-      if (receipt.status !== "success" || !transaction.to || transaction.to.toLowerCase() !== registry.toLowerCase()) {
-        await getDb().query(
-          "DELETE FROM suretag_products WHERE product_hash = $1 AND lower(seller_address) = $2 AND lower(tx_hash) = $3 AND onchain_verified = false",
-          [savedProductHash, savedSellerAddress, savedTxHash]
-        );
-        return Response.json({ error: "The transaction was not a successful SureTag registry registration. No inventory record was kept." }, { status: 400 });
-      }
-      if (transaction.from.toLowerCase() !== address.toLowerCase()) {
-        await getDb().query(
-          "DELETE FROM suretag_products WHERE product_hash = $1 AND lower(seller_address) = $2 AND lower(tx_hash) = $3 AND onchain_verified = false",
-          [savedProductHash, savedSellerAddress, savedTxHash]
-        );
-        return Response.json({ error: "The transaction sender does not match the seller wallet." }, { status: 403 });
-      }
-      const parsed = parseEventLogs({
-        abi: REGISTRATION_EVENT_ABI,
-        logs: receipt.logs.filter(log => log.address.toLowerCase() === registry.toLowerCase()),
-        eventName: "WarrantyRegistered",
-        strict: false,
+      onchainVerified = await verifyRegistrationProof({
+        txHash,
+        registry,
+        seller: address,
+        owner,
+        productHash,
+        purchasedAt,
+        expiresAt,
+        metadataHash,
       });
-      const event = parsed.find(log =>
-        log.args.productId?.toLowerCase() === productHash.toLowerCase() &&
-        log.args.seller?.toLowerCase() === address.toLowerCase() &&
-        log.args.owner?.toLowerCase() === owner.toLowerCase() &&
-        Number(log.args.purchasedAt) === purchasedAt &&
-        Number(log.args.expiresAt) === expiresAt &&
-        log.args.metadataHash?.toLowerCase() === metadataHash.toLowerCase()
-      );
-      if (!event) {
-        await getDb().query(
-          "DELETE FROM suretag_products WHERE product_hash = $1 AND lower(seller_address) = $2 AND lower(tx_hash) = $3 AND onchain_verified = false",
-          [savedProductHash, savedSellerAddress, savedTxHash]
-        );
-        return Response.json({ error: "The transaction does not contain the matching warranty registration event." }, { status: 400 });
-      }
+    } catch (rpcError) {
+      // A receipt lookup failure does not undo an already completed seller metadata save.
+      console.warn("SureTag product saved; X Layer verification deferred", rpcError);
+    }
+
+    if (onchainVerified) {
       await getDb().query(
-        "UPDATE suretag_products SET onchain_verified = true WHERE product_hash = $1 AND lower(seller_address) = $2",
-        [savedProductHash, savedSellerAddress]
+        "UPDATE suretag_products SET onchain_verified = true WHERE product_hash = $1 AND lower(seller_address) = $2 AND lower(tx_hash) = $3",
+        [savedProductHash, savedSellerAddress, savedTxHash]
       );
+      await getDb().query(
+        `INSERT INTO suretag_seller_profiles (seller_address, country_code, currency_code)
+         VALUES ($1,$2,$3)
+         ON CONFLICT (seller_address) DO UPDATE SET
+           country_code = EXCLUDED.country_code,
+           currency_code = EXCLUDED.currency_code,
+           updated_at = now()`,
+        [address.toLowerCase(), country.code, country.currencyCode]
+      );
+    }
+
+    return Response.json({
+      saved: true,
+      onchainVerified,
+      message: onchainVerified
+        ? "Product saved to your seller inventory and verified on X Layer."
+        : "Product saved to your seller inventory. X Layer verification is pending and will retry automatically.",
+    });
       await getDb().query(
         `INSERT INTO suretag_seller_profiles (seller_address, country_code, currency_code)
          VALUES ($1,$2,$3)
