@@ -144,28 +144,7 @@ export async function POST(request: NextRequest) {
         ? "Product saved to your seller inventory and verified on X Layer."
         : "Product saved to your seller inventory. X Layer verification is pending and will retry automatically.",
     });
-      await getDb().query(
-        `INSERT INTO suretag_seller_profiles (seller_address, country_code, currency_code)
-         VALUES ($1,$2,$3)
-         ON CONFLICT (seller_address) DO UPDATE SET
-           country_code = EXCLUDED.country_code,
-           currency_code = EXCLUDED.currency_code,
-           updated_at = now()`,
-        [address.toLowerCase(), country.code, country.currencyCode]
-      );
-      return Response.json({
-        saved: true, onchainVerified: true,
-        message: "Product saved to your seller inventory and verified on X Layer.",
-      });
-    } catch (rpcError) {
-      // Metadata remains searchable and visibly pending. A later inventory refresh can reconcile
-      // it against the registration event without making another wallet transaction.
-      console.warn("SureTag product saved; X Layer verification deferred", rpcError);
-      return Response.json({
-        saved: true, onchainVerified: false,
-        message: "Product saved to your seller inventory. X Layer verification is temporarily delayed and will be retried during refresh.",
-      });
-    }
+
   } catch (error) {
     console.error("SureTag product metadata save error", error);
     const message = error instanceof Error ? error.message : "Could not save the product details.";
