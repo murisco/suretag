@@ -230,7 +230,6 @@ export default function SureTagApp() {
   const [error, setError] = useState("");
   const [claimError, setClaimError] = useState("");
   const claimErrorRef = useRef<HTMLDivElement | null>(null);
-  const errorRef = useRef<HTMLDivElement | null>(null);
   const [record, setRecord] = useState<ProductRecord | null>(null);
   const [lookupValue, setLookupValue] = useState("");
   const [lookupFeedback, setLookupFeedback] = useState<{ message: string; success: boolean } | null>(null);
@@ -355,15 +354,6 @@ export default function SureTagApp() {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [lookupFeedback]);
-
-  useEffect(() => {
-    if (!error) return;
-    const frame = window.requestAnimationFrame(() => {
-      errorRef.current?.focus({ preventScroll: true });
-      errorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [error]);
 
   useEffect(() => {
     if (!claimError) return;
@@ -1106,10 +1096,13 @@ export default function SureTagApp() {
 
       </section>
 
-      {(error || notice) && <div className="container-shell mb-6">
-        {error && <div ref={errorRef} tabIndex={-1} role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 outline-none">{error}</div>}
-        {notice && <div role="status" className="rounded-xl border border-[#d5eadc] bg-[#f0faf3] px-4 py-3 text-sm text-[#226746]">{notice}</div>}
+      {error && <div className="fixed inset-x-4 top-4 z-[200] mx-auto max-w-[560px]">
+        <div tabIndex={-1} role="alert" aria-live="assertive" className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 shadow-[0_12px_40px_rgba(90,20,20,0.18)] outline-none">
+          <span className="min-w-0 flex-1">{error}</span>
+          <button type="button" onClick={() => setError("")} aria-label="Dismiss error message" className="shrink-0 rounded-lg px-2 py-1 font-bold text-red-700 hover:bg-red-100">×</button>
+        </div>
       </div>}
+      {notice && <div className="container-shell mb-6"><div role="status" aria-live="polite" className="rounded-xl border border-[#d5eadc] bg-[#f0faf3] px-4 py-3 text-sm text-[#226746]">{notice}</div></div>}
 
       <section id="lookup" className="scroll-mt-6 border-y border-[#e6ece7] bg-white py-16">
         <div className="container-shell">
