@@ -16,9 +16,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Install dependencies
+      - name: Install Node dependencies
         run: npm install
       - name: Type check
         run: npm run typecheck
       - name: Production build
         run: npm run build
+
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Run Solidity tests
+        run: forge test -vvv
