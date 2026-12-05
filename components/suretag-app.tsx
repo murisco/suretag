@@ -384,6 +384,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
   }, [demoMode]);
 
   useEffect(() => {
+    if (demoMode) return;
     setMyWarranties([]);
     setBuyerProducts([]);
     setBuyerProductsLoaded(false);
@@ -392,7 +393,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     setWarrantySearchProgress("");
     setWarrantySearchMessage("");
     setWarrantySearchError("");
-  }, [walletAddress]);
+  }, [walletAddress, demoMode]);
 
   useEffect(() => {
     let active = true;
@@ -402,7 +403,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
         : walletAddress
           ? localStorage.getItem("suretag-seller-country:" + walletAddress.toLowerCase())
           : localStorage.getItem("suretag-seller-country:guest");
-      const fallback = savedLocal || getBrowserCountryCode();
+      const fallback = savedLocal || (demoMode ? "NG" : getBrowserCountryCode());
       if (!walletAddress) {
         setSellerCountryCode(fallback);
         return;
