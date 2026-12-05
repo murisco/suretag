@@ -36,7 +36,6 @@ export async function loadOkxConnectUi(): Promise<OkxConnectUi> {
           returnStrategy: "https://suretag.pro",
         },
         language: "en_US",
-        restoreConnection: true,
       });
       return ui as unknown as OkxConnectUi;
     })().catch((error) => {
