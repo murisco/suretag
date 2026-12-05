@@ -102,11 +102,12 @@ The Solidity tests cover:
 - an expired warranty returning a negative result;
 - a malformed TapeOut response failing closed.
 
-The web CI should run TypeScript checks, a production build and the Foundry contract tests.
+The GitHub Actions CI runs TypeScript checks, a Next.js production build and the Foundry contract tests.
 
 ## Repository and access
 
 - **Website:** [https://suretag.pro](https://suretag.pro)
+- **Public on-chain proof page:** [https://suretag.pro/proof](https://suretag.pro/proof)
 - **GitHub:** [https://github.com/murisco/suretag](https://github.com/murisco/suretag)
 - **TapeOut circuit source:** [Cerebr by NetLayer Labs](https://github.com/NetLayerLabs/Cerebr)
 - **Network:** X Layer mainnet (chain ID 196)
