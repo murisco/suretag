@@ -1053,7 +1053,7 @@ export default function SureTagApp() {
         <a href="#" aria-label="SureTag home" className="flex h-12 items-center">
           <Image src="/suretag-logo.svg" alt="SureTag" width={620} height={180} priority className="h-10 w-auto max-w-[180px] object-contain" />
         </a>
-        <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#5e7168] md:flex">
+        <nav className="hidden items-center gap-8 text-[13px] font-semibold text-[#5e7168] lg:flex">
           <a href="#how-it-works" className="hover:text-[#126744]">How it works</a>
           <a href="#lookup" className="hover:text-[#126744]">Check a warranty</a>
           <a href="#tapeout" className="hover:text-[#126744]">TapeOut layer</a>
@@ -1061,16 +1061,16 @@ export default function SureTagApp() {
           <a href="/proof" className="hover:text-[#126744]">On-chain proof</a>
           <a href="/account" className="hover:text-[#126744]">My SureTag</a>
         </nav>
-        <div className="hidden sm:block">
+        <div className="hidden lg:block">
           <button onClick={connectWallet} className="btn-secondary text-[12px]">
             <Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}
           </button>
         </div>
-        <button className="rounded-xl border border-[#e2e9e4] p-2 md:hidden" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">
+        <button className="rounded-xl border border-[#e2e9e4] p-2 lg:hidden" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
+      {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
 
       <section className="container-shell pb-16 pt-10 md:pb-24 md:pt-16">
         <div className="grid items-center gap-10 lg:grid-cols-[1.02fr_.98fr]">
