@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@okxconnect/ui": "^1.9.1",
     "lucide-react": "^0.468.0",
     "next": "^15.4.0",
     "react": "^19.1.0",
