@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { isAddress } from "viem";
-import { consumeWalletChallenge, decryptComplaint, ensureClaimsSchema, getDb } from "@/lib/claims-db";
+import { decryptComplaint, ensureClaimsSchema, getDb, requireWalletSession } from "@/lib/claims-db";
 
 export const runtime = "nodejs";
 
@@ -9,13 +9,7 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const address = typeof body.address === "string" ? body.address : "";
     if (!isAddress(address)) return Response.json({ error: "Connect the seller wallet first." }, { status: 400 });
-    const authorized = await consumeWalletChallenge({
-      address,
-      action: "seller-inbox",
-      nonce: typeof body.nonce === "string" ? body.nonce : "",
-      message: typeof body.message === "string" ? body.message : "",
-      signature: typeof body.signature === "string" ? body.signature : "",
-    });
+    const authorized = await requireWalletSession(request, address);
     if (!authorized) return Response.json({ error: "Seller wallet authorization expired. Refresh the inbox." }, { status: 401 });
 
     await ensureClaimsSchema();
