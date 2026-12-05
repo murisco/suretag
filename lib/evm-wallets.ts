@@ -1,7 +1,5 @@
-import type { EthereumProvider } from "@walletconnect/ethereum-provider";
-
 export interface Eip1193Provider {
-  request: (args: { method: string; params?: unknown[] | object }) => Promise<unknown>;
+  request: (args: { method: string; params?: readonly unknown[] | object }) => Promise<unknown>;
   on?: (event: string, listener: (...args: any[]) => void) => void;
   removeListener?: (event: string, listener: (...args: any[]) => void) => void;
   isMetaMask?: boolean;
@@ -18,7 +16,11 @@ export interface InjectedWalletChoice {
   provider: Eip1193Provider;
 }
 
-export type WalletConnectEvmProvider = Awaited<ReturnType<typeof EthereumProvider.init>>;
+export interface WalletConnectEvmProvider extends Eip1193Provider {
+  connect: () => Promise<void>;
+  disconnect: () => Promise<void>;
+  session?: unknown;
+}
 
 export function normalizeWalletChainId(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -50,7 +52,7 @@ export async function loadWalletConnectProvider(
   if (!walletConnectProviderPromise) {
     walletConnectProviderPromise = (async () => {
       const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
-      return EthereumProvider.init({
+      return await EthereumProvider.init({
         projectId,
         optionalChains: [196],
         rpcMap: { 196: rpcUrl },
@@ -66,7 +68,7 @@ export async function loadWalletConnectProvider(
         ],
         events: ["accountsChanged", "chainChanged", "disconnect"],
         metadata,
-      });
+      }) as unknown as WalletConnectEvmProvider;
     })().catch((error) => {
       walletConnectProviderPromise = null;
       throw error;
