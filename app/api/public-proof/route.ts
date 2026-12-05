@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getDb } from "@/lib/claims-db";
 import {
   createPublicClient,
   defineChain,
@@ -137,38 +138,67 @@ function decodeProductId(value: Hex) {
   }
 }
 
-async function findRecentLogs(event: any, args?: Record<string, unknown>) {
-  const latest = await client.getBlockNumber();
-  // The public X Layer RPC limits eth_getLogs to a maximum 100-block range.
-  // Scan backward in 100-block slices, with small parallel batches, and stop
-  // once enough recent matching events are found.
-  const chunk = 100n;
-  const maxLookback = 20_000n;
-  const earliest = latest > maxLookback ? latest - maxLookback : 0n;
-  const ranges: Array<{ fromBlock: bigint; toBlock: bigint }> = [];
-  for (let end = latest; end >= earliest; ) {
-    const fromBlock = end - earliest + 1n > chunk ? end - chunk + 1n : earliest;
-    ranges.push({ fromBlock, toBlock: end });
-    if (fromBlock === earliest) break;
-    end = fromBlock - 1n;
+async function getIndexedProductByHash(hash: string) {
+  try {
+    const result = await getDb().query(
+      `SELECT product_hash, product_id, product_name, brand, seller_address, owner_address,
+              purchased_at, expires_at, metadata_hash, tx_hash
+         FROM suretag_products
+        WHERE onchain_verified = true AND lower(product_hash) = lower($1)
+        LIMIT 1`,
+      [hash],
+    );
+    return result.rows[0] ?? null;
+  } catch (error) {
+    console.warn("SureTag public proof: product index unavailable", error);
+    return null;
   }
+}
 
-  const found: any[] = [];
-  const batchSize = 2;
-  for (let index = 0; index < ranges.length; index += batchSize) {
-    const current = ranges.slice(index, index + batchSize);
-    const results = await Promise.all(current.map(range => client.getLogs({
-      address: REGISTRY as Address,
-      event,
-      args: args as any,
-      fromBlock: range.fromBlock,
-      toBlock: range.toBlock,
-    } as any)));
-    for (const logs of results) found.push(...logs);
-    if (found.length >= 8) break;
+async function getRecentIndexedProducts() {
+  try {
+    const result = await getDb().query(
+      `SELECT product_hash, product_id
+         FROM suretag_products
+        WHERE onchain_verified = true
+        ORDER BY created_at DESC
+        LIMIT 5`,
+    );
+    return result.rows as Array<{ product_hash: string; product_id: string }>;
+  } catch (error) {
+    console.warn("SureTag public proof: recent product index unavailable", error);
+    return [];
   }
+}
 
-  return found.sort((a, b) => Number(b.blockNumber - a.blockNumber));
+async function getClaimTransactionIndex(productHash: string) {
+  try {
+    const result = await getDb().query(
+      `SELECT tx_hash, submitted_at
+         FROM suretag_claims
+        WHERE lower(product_hash) = lower($1)
+        ORDER BY submitted_at DESC
+        LIMIT 3`,
+      [productHash],
+    );
+    return new Map<number, string>(result.rows.map((row: { tx_hash: string; submitted_at: string | Date }) => [
+      Math.floor(new Date(row.submitted_at).getTime() / 1000),
+      String(row.tx_hash),
+    ]));
+  } catch (error) {
+    console.warn("SureTag public proof: claim transaction index unavailable", error);
+    return new Map<number, string>();
+  }
+}
+
+function indexMatchesChain(index: any, warranty: ReturnType<typeof normaliseWarranty>) {
+  return Boolean(index) &&
+    warranty.exists &&
+    warranty.seller.toLowerCase() === String(index.seller_address).toLowerCase() &&
+    warranty.owner.toLowerCase() === String(index.owner_address).toLowerCase() &&
+    warranty.purchasedAt === Number(index.purchased_at) &&
+    warranty.expiresAt === Number(index.expires_at) &&
+    warranty.metadataHash.toLowerCase() === String(index.metadata_hash).toLowerCase();
 }
 
 async function readCircuitHealth() {
@@ -189,12 +219,7 @@ async function readCircuitHealth() {
   return { both, onlyExists, healthy: both === "0x01" && onlyExists === "0x00" };
 }
 
-async function loadProduct(
-  productId: string,
-  hash: Hex,
-  registrationLog?: any,
-  claimLogs?: any[],
-) {
+async function loadProduct(productId: string, hash: Hex) {
   const rawWarranty: any = await client.readContract({
     address: REGISTRY as Address,
     abi: WARRANTY_ABI,
@@ -204,16 +229,7 @@ async function loadProduct(
   const warranty = normaliseWarranty(rawWarranty);
   if (!warranty.exists) return null;
 
-  if (registrationLog === undefined || claimLogs === undefined) {
-    const [registrations, claims] = await Promise.all([
-      findRecentLogs(REGISTERED_EVENT, { productId: hash }),
-      findRecentLogs(CLAIM_EVENT, { productId: hash }),
-    ]);
-    registrationLog = registrationLog ?? registrations[0];
-    claimLogs = claimLogs ?? claims;
-  }
-
-  const [rawPreview, count] = await Promise.all([
+  const [rawPreview, count, index, claimTxByTime] = await Promise.all([
     client.readContract({
       address: REGISTRY as Address,
       abi: WARRANTY_ABI,
@@ -226,19 +242,22 @@ async function loadProduct(
       functionName: "getClaimCount",
       args: [hash],
     }),
+    getIndexedProductByHash(hash),
+    getClaimTransactionIndex(hash),
   ]);
   const preview: any = Array.isArray(rawPreview)
     ? { recordExists: rawPreview[0], active: rawPreview[1], inputMask: rawPreview[2], circuitOutput: rawPreview[3], eligible: rawPreview[4], circuitHealthy: rawPreview[5] }
     : rawPreview;
+  const verifiedIndex = indexMatchesChain(index, warranty) ? index : null;
 
   const claimStart = count > 3n ? count - 3n : 0n;
   const claims = await Promise.all(
-    Array.from({ length: Number(count - claimStart) }, (_, index) =>
+    Array.from({ length: Number(count - claimStart) }, (_, offset) =>
       client.readContract({
         address: REGISTRY as Address,
         abi: WARRANTY_ABI,
         functionName: "getClaim",
-        args: [hash, claimStart + BigInt(index)],
+        args: [hash, claimStart + BigInt(offset)],
       }).then(normaliseClaim),
     ),
   );
@@ -257,11 +276,11 @@ async function loadProduct(
     },
     claimCount: Number(count),
     claims,
-    registrationTransaction: registrationLog?.transactionHash ?? null,
-    registrationBlock: registrationLog?.blockNumber?.toString() ?? null,
-    claimTransactions: (claimLogs || []).slice(0, 3).reverse().map(log => ({
-      transactionHash: log.transactionHash,
-      blockNumber: log.blockNumber?.toString() ?? null,
+    registrationTransaction: verifiedIndex?.tx_hash ?? null,
+    registrationBlock: null,
+    claimTransactions: claims.map(claim => ({
+      transactionHash: claimTxByTime.get(claim.submittedAt) ?? null,
+      blockNumber: null,
     })),
   };
 }
@@ -303,23 +322,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "No matching warranty was found in the live X Layer registry." }, { status: 404 });
     }
 
-    const [registrationLogs, allClaimLogs] = await Promise.all([
-      findRecentLogs(REGISTERED_EVENT),
-      findRecentLogs(CLAIM_EVENT),
-    ]);
-    const seen = new Set<string>();
-    const products = [];
-    for (const log of registrationLogs) {
-      const hash = log.args.productId as Hex;
-      const key = hash.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const productId = decodeProductId(hash);
-      const claimLogs = allClaimLogs.filter(item => String(item.args.productId).toLowerCase() === key);
-      const product = await loadProduct(productId, hash, log, claimLogs);
-      if (product) products.push(product);
-      if (products.length >= 5) break;
-    }
+    const indexedRows = await getRecentIndexedProducts();
+    const products = (await Promise.all(indexedRows.map(row =>
+      loadProduct(row.product_id, row.product_hash as Hex),
+    ))).filter((product): product is NonNullable<typeof product> => product !== null);
 
     return NextResponse.json({
       network: "X Layer mainnet",
@@ -330,8 +336,8 @@ export async function GET(request: Request) {
       circuit,
       products,
       note: products.length
-        ? "Showing recent on-chain warranty records. Product names and private customer details are not read from the blockchain."
-        : "No recent registrations were found in the recent block window. Search by a SureTag product ID to check an older record.",
+        ? "Showing recent products from SureTag’s verified index, with warranty facts and claim outcomes rechecked against the live X Layer registry. Transaction links are read from the application index."
+        : "No recent verified product records are currently available in the SureTag index. Search by a SureTag product ID to inspect its current on-chain warranty state.",
     }, { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not read X Layer proof data.";
