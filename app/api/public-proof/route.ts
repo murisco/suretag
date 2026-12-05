@@ -170,7 +170,12 @@ async function readCircuitHealth() {
   return { both, onlyExists, healthy: both === "0x01" && onlyExists === "0x00" };
 }
 
-async function loadProduct(productId: string, hash: Hex) {
+async function loadProduct(
+  productId: string,
+  hash: Hex,
+  registrationLog?: any,
+  claimLogs: any[] = [],
+) {
   const rawWarranty: any = await client.readContract({
     address: REGISTRY as Address,
     abi: WARRANTY_ABI,
@@ -180,22 +185,23 @@ async function loadProduct(productId: string, hash: Hex) {
   const warranty = normaliseWarranty(rawWarranty);
   if (!warranty.exists) return null;
 
-  const rawPreview: any = await client.readContract({
-    address: REGISTRY as Address,
-    abi: WARRANTY_ABI,
-    functionName: "previewClaim",
-    args: [hash],
-  });
-  const preview = Array.isArray(rawPreview)
+  const [rawPreview, count] = await Promise.all([
+    client.readContract({
+      address: REGISTRY as Address,
+      abi: WARRANTY_ABI,
+      functionName: "previewClaim",
+      args: [hash],
+    }),
+    client.readContract({
+      address: REGISTRY as Address,
+      abi: WARRANTY_ABI,
+      functionName: "getClaimCount",
+      args: [hash],
+    }),
+  ]);
+  const preview: any = Array.isArray(rawPreview)
     ? { recordExists: rawPreview[0], active: rawPreview[1], inputMask: rawPreview[2], circuitOutput: rawPreview[3], eligible: rawPreview[4], circuitHealthy: rawPreview[5] }
     : rawPreview;
-
-  const count = await client.readContract({
-    address: REGISTRY as Address,
-    abi: WARRANTY_ABI,
-    functionName: "getClaimCount",
-    args: [hash],
-  });
 
   const claimStart = count > 3n ? count - 3n : 0n;
   const claims = await Promise.all(
@@ -208,9 +214,6 @@ async function loadProduct(productId: string, hash: Hex) {
       }).then(normaliseClaim),
     ),
   );
-
-  const registrations = await findRecentLogs(REGISTERED_EVENT, { productId: hash });
-  const claimLogs = await findRecentLogs(CLAIM_EVENT, { productId: hash });
 
   return {
     productId,
@@ -226,8 +229,8 @@ async function loadProduct(productId: string, hash: Hex) {
     },
     claimCount: Number(count),
     claims,
-    registrationTransaction: registrations[0]?.transactionHash ?? null,
-    registrationBlock: registrations[0]?.blockNumber?.toString() ?? null,
+    registrationTransaction: registrationLog?.transactionHash ?? null,
+    registrationBlock: registrationLog?.blockNumber?.toString() ?? null,
     claimTransactions: claimLogs.slice(0, 3).reverse().map(log => ({
       transactionHash: log.transactionHash,
       blockNumber: log.blockNumber?.toString() ?? null,
@@ -256,7 +259,11 @@ export async function GET(request: Request) {
             keccak256(stringToHex(requested)) as Hex,
           ];
       for (const hash of hashes) {
-        const product = await loadProduct(requested, hash);
+        const [registrationLogs, claimLogs] = await Promise.all([
+          findRecentLogs(REGISTERED_EVENT, { productId: hash }),
+          findRecentLogs(CLAIM_EVENT, { productId: hash }),
+        ]);
+        const product = await loadProduct(requested, hash, registrationLogs[0], claimLogs);
         if (product) {
           return NextResponse.json({
             network: "X Layer mainnet",
@@ -272,7 +279,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "No matching warranty was found in the live X Layer registry." }, { status: 404 });
     }
 
-    const registrationLogs = await findRecentLogs(REGISTERED_EVENT);
+    const [registrationLogs, allClaimLogs] = await Promise.all([
+      findRecentLogs(REGISTERED_EVENT),
+      findRecentLogs(CLAIM_EVENT),
+    ]);
     const seen = new Set<string>();
     const products = [];
     for (const log of registrationLogs) {
@@ -281,12 +291,9 @@ export async function GET(request: Request) {
       if (seen.has(key)) continue;
       seen.add(key);
       const productId = decodeProductId(hash);
-      const product = await loadProduct(productId, hash);
-      if (product) products.push({
-        ...product,
-        registrationTransaction: log.transactionHash ?? product.registrationTransaction,
-        registrationBlock: log.blockNumber?.toString() ?? product.registrationBlock,
-      });
+      const claimLogs = allClaimLogs.filter(item => String(item.args.productId).toLowerCase() === key);
+      const product = await loadProduct(productId, hash, log, claimLogs);
+      if (product) products.push(product);
       if (products.length >= 5) break;
     }
 
