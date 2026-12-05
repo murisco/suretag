@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { ArrowLeft, CheckCircle2, ExternalLink, Fingerprint, RefreshCw, Search, ShieldCheck, Zap } from "lucide-react";
+import { ArrowLeft, ExternalLink, Fingerprint, RefreshCw, Search, ShieldCheck } from "lucide-react";
 
 type Claim = {
   claimant: string;
