@@ -1058,6 +1058,7 @@ export default function SureTagApp() {
           <a href="#lookup" className="hover:text-[#126744]">Check a warranty</a>
           <a href="#tapeout" className="hover:text-[#126744]">TapeOut layer</a>
           <a href="#merchant" className="hover:text-[#126744]">For merchants</a>
+          <a href="/proof" className="hover:text-[#126744]">On-chain proof</a>
           <a href="/account" className="hover:text-[#126744]">My SureTag</a>
         </nav>
         <div className="hidden sm:block">
@@ -1069,10 +1070,11 @@ export default function SureTagApp() {
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
+      {menuOpen && <div className="container-shell pb-4 md:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
 
       <section className="container-shell pb-16 pt-10 md:pb-24 md:pt-16">
-        <div>
+        <div className="grid items-center gap-10 lg:grid-cols-[1.02fr_.98fr]">
+          <div>
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#d9e9df] bg-white px-3 py-1.5 text-[11px] font-bold text-[#327557]">
             <Sparkles size={13}/> WARRANTY RECORDS, MADE VERIFIABLE
           </div>
@@ -1092,8 +1094,36 @@ export default function SureTagApp() {
             <span className="flex items-center gap-2"><Zap size={14} className="text-[#17885a]"/> TapeOut powered</span>
           </div>
         </div>
-
-
+          <div className="relative mx-auto w-full max-w-[520px]">
+            <div className="absolute -inset-5 rounded-[34px] bg-[#dff0e5] blur-2xl" />
+            <div className="relative rounded-[28px] border border-[#dce9df] bg-white p-5 shadow-[0_24px_70px_rgba(18,65,40,0.10)] sm:p-7">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[10px] font-extrabold uppercase tracking-[.16em] text-[#819288]">Illustrative warranty preview</span>
+                <span className="rounded-full bg-[#e6f7ed] px-3 py-1.5 text-[10px] font-extrabold text-[#18764a]">ACTIVE</span>
+              </div>
+              <div className="mt-6 flex items-center gap-4">
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#eaf5ed] text-[#168653]"><PackageCheck size={30}/></div>
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#8a9a90]">Registered product</div>
+                  <div className="mt-1 text-xl font-extrabold tracking-tight text-[#173327]">Wireless headphones</div>
+                  <div className="mt-1 font-mono text-[11px] text-[#7b8b81]">STG-DEMO-001 · sample only</div>
+                </div>
+              </div>
+              <div className="mt-6 grid grid-cols-2 gap-3">
+                <div className="rounded-xl bg-[#f5f8f5] p-3"><div className="text-[9px] font-extrabold text-[#8b9a91]">PURCHASE DATE</div><div className="mt-2 text-sm font-bold text-[#31503e]">12 Mar 2026</div></div>
+                <div className="rounded-xl bg-[#f5f8f5] p-3"><div className="text-[9px] font-extrabold text-[#8b9a91]">WARRANTY EXPIRES</div><div className="mt-2 text-sm font-bold text-[#31503e]">12 Mar 2027</div></div>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[#e0ebe3] px-4 py-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#526e5c]"><ShieldCheck size={16} className="text-[#168653}"/> Warranty eligibility</div>
+                <span className="text-[10px] font-extrabold text-[#168653]">TapeOut · AND #1</span>
+              </div>
+              <div className="mt-4 flex items-center justify-between gap-3 border-t border-[#edf1ed] pt-4">
+                <span className="text-[10px] text-[#8b9990]">Sample interface preview. Not a live record.</span>
+                <a href="/proof" className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#16764b] underline underline-offset-4">View on-chain proof <ExternalLink size={12}/></a>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       {error && <div className="fixed inset-x-4 top-4 z-[200] mx-auto max-w-[560px]">
@@ -1325,7 +1355,7 @@ export default function SureTagApp() {
 
       <footer className="container-shell flex flex-col justify-between gap-4 py-8 text-[10px] text-[#8a9990] sm:flex-row sm:items-center">
         <div className="flex items-center gap-2"><Image src="/suretag-icon.svg" alt="" aria-hidden width={28} height={28} className="h-7 w-7" /><strong className="text-[13px] tracking-tight text-[#315040]">SureTag.</strong><span>Warranty records you can verify.</span></div>
-        <div className="flex flex-wrap items-center gap-5"><a href="https://github.com/murisco/suretag" target="_blank" rel="noreferrer" className="hover:text-[#126744]">GitHub</a><a href="https://github.com/NetLayerLabs/Cerebr" target="_blank" rel="noreferrer" className="hover:text-[#126744]">TapeOut circuit source</a><span>Built on X Layer · 2026</span></div>
+        <div className="flex flex-wrap items-center gap-5"><a href="https://github.com/murisco/suretag" target="_blank" rel="noreferrer" className="hover:text-[#126744]">GitHub</a><a href="https://github.com/NetLayerLabs/Cerebr" target="_blank" rel="noreferrer" className="hover:text-[#126744]">TapeOut circuit source</a><a href="/proof" className="hover:text-[#126744]">On-chain proof</a><span>Built on X Layer · 2026</span></div>
       </footer>
     </main>
   );
