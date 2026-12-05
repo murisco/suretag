@@ -1155,6 +1155,7 @@ export default function SureTagApp() {
           <a href="#merchant" className="hover:text-[#126744]">For merchants</a>
           <a href="/proof" className="hover:text-[#126744]">On-chain proof</a>
           <a href="/account" className="hover:text-[#126744]">My SureTag</a>
+          <a href="/demo" className="rounded-full bg-[#eaf7ee] px-3 py-1.5 font-extrabold text-[#176a45] hover:bg-[#dcf2e3]">Try demo</a>
         </nav>
         <div className="relative hidden lg:block">
           {walletAddress ? <>
@@ -1185,7 +1186,7 @@ export default function SureTagApp() {
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={() => walletAddress ? setWalletMenuOpen(open => !open) : void connectWallet()} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}{walletAddress && <ChevronDown size={13}/>}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}{walletAddress && walletMenuOpen && <div className="rounded-xl border border-[#dfe9e2] bg-white p-3"><div className="mono break-all text-[10px] text-[#718078]">{walletAddress}</div><button type="button" onClick={disconnectWallet} className="mt-3 w-full rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d]">Disconnect wallet</button></div>}</div></div>}
+      {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><a href="/demo" onClick={()=>setMenuOpen(false)} className="font-extrabold text-[#176a45]">Try wallet-free demo</a><button onClick={() => walletAddress ? setWalletMenuOpen(open => !open) : void connectWallet()} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}{walletAddress && <ChevronDown size={13}/>}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}{walletAddress && walletMenuOpen && <div className="rounded-xl border border-[#dfe9e2] bg-white p-3"><div className="mono break-all text-[10px] text-[#718078]">{walletAddress}</div><button type="button" onClick={disconnectWallet} className="mt-3 w-full rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d]">Disconnect wallet</button></div>}</div></div>}
 
       {walletConnectPromptOpen && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[#071b12]/60 px-4 py-6 backdrop-blur-sm">
         <div role="dialog" aria-modal="true" aria-labelledby="wallet-connect-title" className="w-full max-w-md rounded-[26px] border border-[#e2ece5] bg-white p-6 shadow-[0_24px_80px_rgba(0,0,0,0.24)]">
@@ -1215,6 +1216,7 @@ export default function SureTagApp() {
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <a href="#lookup" className="btn-primary">Check a warranty <ArrowRight size={16}/></a>
             <a href="#merchant" className="btn-secondary">Register a product <Store size={16}/></a>
+            <a href="/demo" className="btn-secondary">Explore demo <Sparkles size={16}/></a>
           </div>
           <div className="mt-9 flex flex-wrap items-center gap-x-7 gap-y-3 text-[11px] font-semibold text-[#718078]">
             <span className="flex items-center gap-2"><LockKeyhole size={14} className="text-[#17885a]"/> Wallet-signed records</span>
