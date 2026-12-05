@@ -783,7 +783,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     <main className="min-h-screen bg-[#f7f8f6] pb-16">
       <div className="bg-[#102b21] text-white">
         <div className="container-shell flex min-h-10 items-center justify-between gap-3 text-xs">
-          <a href="/" className="flex items-center gap-2 text-emerald-100 hover:text-white"><ArrowLeft size={15}/> Back to SureTag</a>
+          <a href={demoMode ? "/demo" : "/"} className="flex items-center gap-2 text-emerald-100 hover:text-white"><ArrowLeft size={15}/> {demoMode ? "Back to demo walkthrough" : "Back to SureTag"}</a>
           <span className="text-emerald-100/75">{demoMode ? "DEMO WORKSPACE · SAMPLE DATA ONLY" : "X Layer · Chain 196"}</span>
         </div>
       </div>
