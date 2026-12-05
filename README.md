@@ -12,7 +12,7 @@ SureTag helps merchants register products and helps customers check warranty cov
 - Registry: deployed on X Layer mainnet and configured in the production Railway service. The registry address is held in the production `NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS` setting and is not committed as a source-code constant.
 - TapeOut: SureTag reuses Cerebr's public AND circuit #1 on X Layer mainnet.
 - Seller claims: complaint text is encrypted off-chain in Railway PostgreSQL and linked to the on-chain `ClaimSubmitted` event by its evidence hash and transaction hash. Seller access requires a signed wallet challenge.
-- Demo mode: only used when `NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS` is not configured. Local demo records are not blockchain records.
+- Demo mode: `/demo` reuses the same SureTag interface with an isolated local sample workspace. It does not request a wallet connection, signature or registry transaction. Demo product records stay in browser-local storage; claim eligibility can call the TapeOut circuit read-only, but no SureTag claim is submitted. The normal `/` route remains the live, wallet-gated application.
 
 ## Product workflow
 
