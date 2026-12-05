@@ -35,6 +35,7 @@ const X_LAYER = defineChain({
 const PROCESSOR = "0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF" as Address;
 const PROCESSOR_LINK = "https://www.okx.com/web3/explorer/xlayer/address/0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF";
 const REGISTRY_ADDRESS = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
+const WALLET_DISCONNECT_STORAGE_KEY = "suretag-wallet-disconnected";
 
 const TAPEOUT_ABI = [{
   type: "function", name: "eval", stateMutability: "view",
@@ -223,6 +224,7 @@ export default function SureTagApp() {
   const registryConfigured = Boolean(REGISTRY_ADDRESS && isAddress(REGISTRY_ADDRESS));
   const [walletAddress, setWalletAddress] = useState<Address | null>(null);
   const [walletChain, setWalletChain] = useState<number | null>(null);
+  const walletManuallyDisconnectedRef = useRef(false);
   const [circuit, setCircuit] = useState<CircuitCheck | null>(null);
   const [circuitLoading, setCircuitLoading] = useState(true);
   const [notice, setNotice] = useState("");
@@ -249,6 +251,7 @@ export default function SureTagApp() {
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<"customer" | "merchant">("customer");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [walletMenuOpen, setWalletMenuOpen] = useState(false);
   const [myWarranties, setMyWarranties] = useState<ProductRecord[]>([]);
   const [buyerProducts, setBuyerProducts] = useState<BuyerProduct[]>([]);
   const [buyerProductsBusy, setBuyerProductsBusy] = useState(false);
@@ -271,33 +274,41 @@ export default function SureTagApp() {
     const productFromLink = new URLSearchParams(window.location.search).get("product");
     if (productFromLink) setLookupValue(productFromLink.toUpperCase());
 
-    // Restore an already-authorized wallet session on mobile and desktop browsers.
+    // Restore an authorized wallet unless the user explicitly disconnected SureTag.
     let active = true;
     const provider = window.ethereum as any;
+    walletManuallyDisconnectedRef.current =
+      localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) === "1";
+
     const syncWallet = async () => {
-      if (!provider) return;
+      if (!provider || walletManuallyDisconnectedRef.current) return;
       try {
         const [accounts, chainHex] = await Promise.all([
           provider.request({ method: "eth_accounts" }),
           provider.request({ method: "eth_chainId" })
         ]);
-        if (!active) return;
+        if (!active || walletManuallyDisconnectedRef.current) return;
         const accountList = Array.isArray(accounts) ? accounts as string[] : [];
         setWalletAddress((accountList[0] as Address) || null);
         setWalletChain(typeof chainHex === "string" ? Number.parseInt(chainHex, 16) : null);
       } catch {
-        if (active) {
+        if (active && !walletManuallyDisconnectedRef.current) {
           setWalletAddress(null);
           setWalletChain(null);
         }
       }
     };
     void syncWallet();
+
     const onAccountsChanged = (accounts: string[]) => {
+      if (walletManuallyDisconnectedRef.current) return;
       setWalletAddress((accounts?.[0] as Address) || null);
+      if (!accounts?.[0]) setWalletChain(null);
     };
     const onChainChanged = (chainHex: string) => {
-      setWalletChain(Number.parseInt(chainHex, 16));
+      if (!walletManuallyDisconnectedRef.current) {
+        setWalletChain(Number.parseInt(chainHex, 16));
+      }
     };
     provider?.on?.("accountsChanged", onAccountsChanged);
     provider?.on?.("chainChanged", onChainChanged);
@@ -395,11 +406,39 @@ export default function SureTagApp() {
         await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
         chainId = await wallet.getChainId();
       }
+      walletManuallyDisconnectedRef.current = false;
+      localStorage.removeItem(WALLET_DISCONNECT_STORAGE_KEY);
+      setWalletMenuOpen(false);
       setWalletAddress(addresses[0] || null);
       setWalletChain(chainId);
       setNotice("Wallet connected to X Layer.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Wallet connection was cancelled.");
+    }
+  }
+
+  async function disconnectWallet() {
+    // Close SureTag's session immediately. Some wallet providers also support
+    // permission revocation; when unavailable, the app-level disconnect still works.
+    walletManuallyDisconnectedRef.current = true;
+    localStorage.setItem(WALLET_DISCONNECT_STORAGE_KEY, "1");
+    setWalletAddress(null);
+    setWalletChain(null);
+    setWalletMenuOpen(false);
+    setMenuOpen(false);
+    setError("");
+    setNotice("Wallet disconnected from SureTag.");
+
+    if (window.ethereum) {
+      try {
+        await window.ethereum.request({
+          method: "wallet_revokePermissions",
+          params: [{ eth_accounts: {} }],
+        });
+      } catch {
+        // The provider may not implement permission revocation. SureTag's local
+        // session remains disconnected and can be reconnected from the page.
+      }
     }
   }
 
@@ -414,6 +453,9 @@ export default function SureTagApp() {
     }
     if (chainId !== 196) throw new Error("Switch your wallet to X Layer mainnet (chain ID 196) first.");
     if (!addresses[0]) throw new Error("No wallet account is connected.");
+    walletManuallyDisconnectedRef.current = false;
+    localStorage.removeItem(WALLET_DISCONNECT_STORAGE_KEY);
+    setWalletMenuOpen(false);
     setWalletAddress(addresses[0]);
     setWalletChain(chainId);
     return { wallet, account: addresses[0] };
@@ -1061,16 +1103,36 @@ export default function SureTagApp() {
           <a href="/proof" className="hover:text-[#126744]">On-chain proof</a>
           <a href="/account" className="hover:text-[#126744]">My SureTag</a>
         </nav>
-        <div className="hidden lg:block">
-          <button onClick={connectWallet} className="btn-secondary text-[12px]">
-            <Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}
-          </button>
+        <div className="relative hidden lg:block">
+          {walletAddress ? <>
+            <button
+              type="button"
+              onClick={() => setWalletMenuOpen(open => !open)}
+              aria-expanded={walletMenuOpen}
+              aria-label="Wallet connection options"
+              className="btn-secondary text-[12px]"
+            >
+              <Wallet size={15}/> {shortAddress(walletAddress)} <ChevronDown size={13}/>
+            </button>
+            {walletMenuOpen && <div className="absolute right-0 top-full z-[90] mt-2 w-64 rounded-2xl border border-[#dfe9e2] bg-white p-3 shadow-[0_18px_50px_rgba(12,50,30,0.16)]">
+              <div className="px-2 py-1">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#829187]">Connected wallet</div>
+                <div className="mono mt-1 break-all text-[11px] text-[#31513f]">{walletAddress}</div>
+                <div className="mt-1 text-[10px] text-[#829187]">{walletChain === 196 ? "X Layer mainnet" : walletChain ? "Switch to X Layer" : "Network not detected"}</div>
+              </div>
+              <button type="button" onClick={disconnectWallet} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d] hover:bg-[#fff0ed]">
+                <X size={14}/> Disconnect wallet
+              </button>
+            </div>}
+          </> : <button onClick={connectWallet} className="btn-secondary text-[12px]">
+            <Wallet size={15}/> Connect wallet
+          </button>}
         </div>
         <button className="rounded-xl border border-[#e2e9e4] p-2 lg:hidden" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu">
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={connectWallet} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}</div></div>}
+      {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={() => walletAddress ? setWalletMenuOpen(open => !open) : void connectWallet()} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}{walletAddress && <ChevronDown size={13}/>}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}{walletAddress && walletMenuOpen && <div className="rounded-xl border border-[#dfe9e2] bg-white p-3"><div className="mono break-all text-[10px] text-[#718078]">{walletAddress}</div><button type="button" onClick={disconnectWallet} className="mt-3 w-full rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d]">Disconnect wallet</button></div>}</div></div>}
 
       <section className="container-shell pb-16 pt-10 md:pb-24 md:pt-16">
         <div className="grid items-center gap-10 lg:grid-cols-[1.02fr_.98fr]">
