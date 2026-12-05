@@ -389,6 +389,59 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     };
 
     window.addEventListener("eip6963:announceProvider", handleProviderAnnouncement);
+
+    const handleWalletStorage = (event: StorageEvent) => {
+      if (event.key !== WALLET_DISCONNECT_STORAGE_KEY) return;
+      if (event.newValue === "1") {
+        walletManuallyDisconnectedRef.current = true;
+        walletProviderRef.current = null;
+        walletProviderKindRef.current = null;
+        setWalletAddress(null);
+        setWalletChain(null);
+        setWalletProviderName("");
+        return;
+      }
+
+      // A wallet was explicitly connected from another SureTag page/tab.
+      walletManuallyDisconnectedRef.current = false;
+      const candidates: Array<{ provider: any; kind: "injected" | "walletconnect"; name: string }> = [];
+      if (walletProviderRef.current) {
+        candidates.push({
+          provider: walletProviderRef.current,
+          kind: walletProviderKindRef.current || "injected",
+          name: walletProviderName || "EVM wallet",
+        });
+      }
+      if (walletConnectProviderRef.current) {
+        candidates.push({ provider: walletConnectProviderRef.current, kind: "walletconnect", name: "WalletConnect" });
+      }
+      if (window.ethereum) {
+        candidates.push({ provider: window.ethereum, kind: "injected", name: getLegacyWalletName(window.ethereum) });
+      }
+
+      void (async () => {
+        for (const candidate of candidates) {
+          try {
+            const [accounts, chainValue] = await Promise.all([
+              candidate.provider.request({ method: "eth_accounts" }),
+              candidate.provider.request({ method: "eth_chainId" }),
+            ]);
+            const accountList = Array.isArray(accounts) ? accounts as string[] : [];
+            if (!accountList[0]) continue;
+            walletProviderRef.current = candidate.provider;
+            walletProviderKindRef.current = candidate.kind;
+            setWalletProviderName(candidate.name);
+            setWalletAddress(accountList[0] as Address);
+            setWalletChain(normalizeWalletChainId(chainValue));
+            return;
+          } catch {
+            // Try the next provider registered in this browser.
+          }
+        }
+      })();
+    };
+
+    window.addEventListener("storage", handleWalletStorage);
     window.dispatchEvent(new Event("eip6963:requestProvider"));
 
     const injectedProvider = window.ethereum;
@@ -493,6 +546,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     return () => {
       active = false;
       window.removeEventListener("eip6963:announceProvider", handleProviderAnnouncement);
+      window.removeEventListener("storage", handleWalletStorage);
     };
   }, [demoMode]);
 
