@@ -228,7 +228,7 @@ async function loadProduct(productId: string, hash: Hex) {
     claims,
     registrationTransaction: registrations[0]?.transactionHash ?? null,
     registrationBlock: registrations[0]?.blockNumber?.toString() ?? null,
-    claimTransactions: claimLogs.slice(0, 3).map(log => ({
+    claimTransactions: claimLogs.slice(0, 3).reverse().map(log => ({
       transactionHash: log.transactionHash,
       blockNumber: log.blockNumber?.toString() ?? null,
     })),
