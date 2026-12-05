@@ -309,7 +309,11 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
       setOwnedProductsLoaded(true);
       setSubmittedClaims(demoClaims);
       setSubmittedClaimsLoaded(true);
-      setActiveSection("received");
+      const requestedSection = new URLSearchParams(window.location.search).get("section");
+      const demoSections = ["owned", "registered", "submitted", "received"] as const;
+      setActiveSection(demoSections.includes(requestedSection as typeof demoSections[number])
+        ? requestedSection as typeof demoSections[number]
+        : "received");
       return;
     }
     void syncWallet();
