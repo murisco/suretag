@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { isAddress } from "viem";
 import {
-  consumeWalletChallenge, encryptComplaint, ensureClaimsSchema, getDb,
+  encryptComplaint, ensureClaimsSchema, getDb, requireWalletSession,
   hashComplaint, verifyOnchainClaim,
 } from "@/lib/claims-db";
 
@@ -16,9 +16,6 @@ export async function POST(request: NextRequest) {
     const productId = typeof body.productId === "string" ? body.productId.trim().toUpperCase() : "";
     const productHash = typeof body.productHash === "string" ? body.productHash : "";
     const txHash = typeof body.txHash === "string" ? body.txHash : "";
-    const nonce = typeof body.nonce === "string" ? body.nonce : "";
-    const message = typeof body.message === "string" ? body.message : "";
-    const signature = typeof body.signature === "string" ? body.signature : "";
 
     if (!isAddress(address)) return Response.json({ error: "A valid claimant wallet is required." }, { status: 400 });
     const readableProductId = /^STG-[A-Z0-9-]{4,40}$/.test(productId);
@@ -31,9 +28,7 @@ export async function POST(request: NextRequest) {
       return Response.json({ error: "The complaint must be between 8 and 5,000 characters." }, { status: 400 });
     }
 
-    const authorized = await consumeWalletChallenge({
-      address, action: "submit", nonce, message, signature,
-    });
+    const authorized = await requireWalletSession(request, address);
     if (!authorized) return Response.json({ error: "Wallet authorization expired or was invalid. Please retry." }, { status: 401 });
 
     const evidenceHash = hashComplaint(complaint);
