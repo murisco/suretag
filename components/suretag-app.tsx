@@ -809,11 +809,11 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
   }
 
   async function deliverClaimToSeller(payload: PendingComplaint) {
-    const { wallet, account } = await getWalletClient();
+    const { account, provider } = await getWalletClient();
     if (account.toLowerCase() !== payload.claimant.toLowerCase()) {
       throw new Error("Reconnect the customer wallet that submitted this claim to deliver the complaint.");
     }
-    await ensureWalletSession(walletProviderRef.current, account);
+    await ensureWalletSession(provider, account);
     const saveResponse = await fetch("/api/claims/submit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
