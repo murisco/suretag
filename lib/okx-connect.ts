@@ -26,13 +26,14 @@ export async function loadOkxConnectUi(): Promise<OkxConnectUi> {
     okxConnectUiPromise = (async () => {
       const { OKXUniversalConnectUI } = await import("@okxconnect/ui");
       const ui = await OKXUniversalConnectUI.init({
-        DAppMetaData: {
+        dappMetaData: {
           name: "SureTag",
           // OKX Connect requires a raster icon; SVG icons are not supported.
           icon: "https://static.okx.com/cdn/assets/imgs/247/58E63FEA47A2B7D7.png",
         },
         actionsConfiguration: {
           modals: "all",
+          returnStrategy: "https://suretag.pro",
         },
         language: "en_US",
         restoreConnection: true,
