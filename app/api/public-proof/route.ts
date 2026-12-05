@@ -174,7 +174,7 @@ async function loadProduct(
   productId: string,
   hash: Hex,
   registrationLog?: any,
-  claimLogs: any[] = [],
+  claimLogs?: any[],
 ) {
   const rawWarranty: any = await client.readContract({
     address: REGISTRY as Address,
@@ -184,6 +184,15 @@ async function loadProduct(
   });
   const warranty = normaliseWarranty(rawWarranty);
   if (!warranty.exists) return null;
+
+  if (registrationLog === undefined || claimLogs === undefined) {
+    const [registrations, claims] = await Promise.all([
+      findRecentLogs(REGISTERED_EVENT, { productId: hash }),
+      findRecentLogs(CLAIM_EVENT, { productId: hash }),
+    ]);
+    registrationLog = registrationLog ?? registrations[0];
+    claimLogs = claimLogs ?? claims;
+  }
 
   const [rawPreview, count] = await Promise.all([
     client.readContract({
@@ -231,7 +240,7 @@ async function loadProduct(
     claims,
     registrationTransaction: registrationLog?.transactionHash ?? null,
     registrationBlock: registrationLog?.blockNumber?.toString() ?? null,
-    claimTransactions: claimLogs.slice(0, 3).reverse().map(log => ({
+    claimTransactions: (claimLogs || []).slice(0, 3).reverse().map(log => ({
       transactionHash: log.transactionHash,
       blockNumber: log.blockNumber?.toString() ?? null,
     })),
@@ -259,11 +268,7 @@ export async function GET(request: Request) {
             keccak256(stringToHex(requested)) as Hex,
           ];
       for (const hash of hashes) {
-        const [registrationLogs, claimLogs] = await Promise.all([
-          findRecentLogs(REGISTERED_EVENT, { productId: hash }),
-          findRecentLogs(CLAIM_EVENT, { productId: hash }),
-        ]);
-        const product = await loadProduct(requested, hash, registrationLogs[0], claimLogs);
+        const product = await loadProduct(requested, hash);
         if (product) {
           return NextResponse.json({
             network: "X Layer mainnet",
