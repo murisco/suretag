@@ -56,7 +56,7 @@ export async function loadWalletConnectProvider(
       const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
       return await EthereumProvider.init({
         projectId,
-        optionalChains: [196],
+        chains: [196],
         rpcMap: { 196: rpcUrl },
         showQrModal: true,
         methods: ["eth_sendTransaction", "personal_sign"],
