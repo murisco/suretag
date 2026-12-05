@@ -26,7 +26,7 @@ export async function loadOkxConnectUi(): Promise<OkxConnectUi> {
     okxConnectUiPromise = (async () => {
       const { OKXUniversalConnectUI } = await import("@okxconnect/ui");
       const ui = await OKXUniversalConnectUI.init({
-        DAppMetaData: {
+        dappMetaData: {
           name: "SureTag",
           icon: window.location.origin + "/suretag-icon.svg",
         },
