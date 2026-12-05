@@ -190,7 +190,62 @@ function statusStyle(status: ClaimStatus) {
   return "bg-[#edf3ef] text-[#496858]";
 }
 
-export default function MySureTagDashboard() {
+const DEMO_DASHBOARD_WALLET = "0x1111111111111111111111111111111111111111" as Address;
+const DEMO_DASHBOARD_STORAGE = "suretag-demo-claims:workspace";
+
+function sampleDemoProduct(): RegisteredProduct {
+  const purchasedAt = Math.floor(new Date("2026-11-01T00:00:00Z").getTime() / 1000);
+  return {
+    hash: ("0x" + "11".repeat(32)) as Hex,
+    productId: "STG-DEMO-0001",
+    productName: "iPhone 16 Pro",
+    brand: "Apple",
+    sellerAddress: "0x3333333333333333333333333333333333333333",
+    ownerAddress: "0x2222222222222222222222222222222222222222",
+    purchasedAt,
+    expiresAt: purchasedAt + 365 * 86400,
+    metadataHash: "0x" + "ab".repeat(32),
+    txHash: "",
+    sellerCountryCode: "NG",
+    priceAmount: "2500000",
+    currencyCode: "NGN",
+    onchainVerified: false,
+  };
+}
+
+function sampleDemoClaim(): Claim {
+  return {
+    id: "demo-claim-0001",
+    productId: "STG-DEMO-0001",
+    productName: "iPhone 16 Pro",
+    brand: "Apple",
+    claimantAddress: "0x2222222222222222222222222222222222222222",
+    ownerAddress: "0x2222222222222222222222222222222222222222",
+    complaint: "The phone stops charging during normal use.",
+    txHash: "",
+    evidenceHash: "0x" + "cd".repeat(32),
+    onchainApproved: true,
+    circuitHealthy: true,
+    inputMask: 3,
+    circuitOutput: "0x01",
+    submittedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    status: "New",
+  };
+}
+
+function getDemoClaims(): Claim[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const saved = localStorage.getItem(DEMO_DASHBOARD_STORAGE);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed as Claim[] : [];
+  } catch {
+    return [];
+  }
+}
+
+export default function MySureTagDashboard({ demoMode = false }: { demoMode?: boolean }) {
   const [address, setAddress] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
   const [claims, setClaims] = useState<Claim[]>([]);
@@ -236,6 +291,27 @@ export default function MySureTagDashboard() {
   }, []);
 
   useEffect(() => {
+    if (demoMode) {
+      const product = sampleDemoProduct();
+      let demoClaims = getDemoClaims();
+      if (!demoClaims.length) {
+        demoClaims = [sampleDemoClaim()];
+        localStorage.setItem(DEMO_DASHBOARD_STORAGE, JSON.stringify(demoClaims));
+      }
+      setAddress(DEMO_DASHBOARD_WALLET);
+      setChainId(196);
+      setClaims(demoClaims);
+      setSelectedId(demoClaims[0]?.id || null);
+      setProducts([product]);
+      setProductsLoaded(true);
+      setProductsNotice("Sample seller inventory loaded locally. No wallet or registry transaction is used in demo mode.");
+      setOwnedProducts([product]);
+      setOwnedProductsLoaded(true);
+      setSubmittedClaims(demoClaims);
+      setSubmittedClaimsLoaded(true);
+      setActiveSection("received");
+      return;
+    }
     void syncWallet();
     const onAccounts = (accounts: string[]) => setAddress((accounts?.[0] as Address) || null);
     const onChain = (hex: string) => setChainId(Number.parseInt(hex, 16));
@@ -245,9 +321,10 @@ export default function MySureTagDashboard() {
       window.ethereum?.removeListener?.("accountsChanged", onAccounts);
       window.ethereum?.removeListener?.("chainChanged", onChain);
     };
-  }, [syncWallet]);
+  }, [syncWallet, demoMode]);
 
   const connect = async () => {
+    if (demoMode) return;
     setError(""); setNotice("");
     if (!window.ethereum) { setError("Open SureTag inside OKX Wallet or another EVM wallet browser."); return; }
     try {
@@ -267,6 +344,13 @@ export default function MySureTagDashboard() {
   };
 
   const refresh = useCallback(async () => {
+    if (demoMode) {
+      const rows = getDemoClaims();
+      setClaims(rows);
+      setSelectedId(current => current && rows.some(claim => claim.id === current) ? current : (rows[0]?.id || null));
+      setNotice("Sample claims refreshed from this browser workspace. No wallet request was made.");
+      return;
+    }
     if (!address) { setClaims([]); setSelectedId(null); return; }
     setLoading(true); setError(""); setNotice("");
     try {
@@ -278,9 +362,10 @@ export default function MySureTagDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [address]);
+  }, [address, demoMode]);
 
   async function loadOwnedProducts() {
+    if (demoMode) { setOwnedProducts([sampleDemoProduct()]); setOwnedProductsLoaded(true); setOwnedProductsError(""); return; }
     if (!address || chainId !== 196 || ownedProductsLoading) return;
     setOwnedProductsLoading(true);
     setOwnedProductsError("");
@@ -311,6 +396,7 @@ export default function MySureTagDashboard() {
   }
 
   async function loadSubmittedClaims() {
+    if (demoMode) { const rows = getDemoClaims(); setSubmittedClaims(rows); setSubmittedClaimsLoaded(true); setSubmittedClaimsError(""); return; }
     if (!address || chainId !== 196 || submittedClaimsLoading) return;
     setSubmittedClaimsLoading(true);
     setSubmittedClaimsError("");
@@ -326,11 +412,13 @@ export default function MySureTagDashboard() {
   }
 
   useEffect(() => {
+    if (demoMode) return;
     if (address && chainId === 196) void refresh();
     else { setClaims([]); setSelectedId(null); }
-  }, [address, chainId, refresh]);
+  }, [address, chainId, refresh, demoMode]);
 
   useEffect(() => {
+    if (demoMode) return;
     setProducts([]);
     setProductsLoaded(false);
     setProductsError("");
@@ -342,9 +430,10 @@ export default function MySureTagDashboard() {
     setSubmittedClaims([]);
     setSubmittedClaimsLoaded(false);
     setSubmittedClaimsError("");
-  }, [address, chainId]);
+  }, [address, chainId, demoMode]);
 
   async function discoverProducts() {
+    if (demoMode) { setProducts([sampleDemoProduct()]); setProductsLoaded(true); setProductsError(""); setProductsNotice("Sample seller inventory loaded locally. No registry scan or transaction was used."); return; }
     if (!address || chainId !== 196) {
       setProductsError("Connect your wallet on X Layer first.");
       return;
@@ -667,6 +756,14 @@ export default function MySureTagDashboard() {
   const selected = claims.find(claim => claim.id === selectedId) || null;
 
   const changeStatus = async (claim: Claim, status: ClaimStatus) => {
+    if (demoMode) {
+      const next = claims.map(item => item.id === claim.id ? { ...item, status } : item);
+      setClaims(next);
+      setSubmittedClaims(next);
+      localStorage.setItem(DEMO_DASHBOARD_STORAGE, JSON.stringify(next));
+      setNotice("Sample seller review status updated locally. TapeOut eligibility and blockchain records were not changed.");
+      return;
+    }
     if (!address || updating) return;
     setUpdating(true); setError(""); setNotice("");
     try {
@@ -687,21 +784,20 @@ export default function MySureTagDashboard() {
       <div className="bg-[#102b21] text-white">
         <div className="container-shell flex min-h-10 items-center justify-between gap-3 text-xs">
           <a href="/" className="flex items-center gap-2 text-emerald-100 hover:text-white"><ArrowLeft size={15}/> Back to SureTag</a>
-          <span className="text-emerald-100/75">X Layer · Chain 196</span>
+          <span className="text-emerald-100/75">{demoMode ? "DEMO WORKSPACE · SAMPLE DATA ONLY" : "X Layer · Chain 196"}</span>
         </div>
       </div>
 
       <div className="container-shell pt-8 sm:pt-12">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
-            <div className="eyebrow">One wallet · Every role</div>
+            <div className="eyebrow">{demoMode ? "Illustrative seller and customer workspace" : "One wallet · Every role"}</div>
             <h1 className="mt-2 text-3xl font-black tracking-[-.05em] text-[#173327] sm:text-4xl">My SureTag</h1>
             <p className="mt-2 max-w-[620px] text-sm leading-6 text-[#718078]">Your warranties, registered products and claims in one place. You can be a buyer and a seller at the same time.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {address && <span className="rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#41614f]">{shortAddress(address)}</span>}
-            <button onClick={connect} className="btn-secondary text-sm"><Wallet size={15}/>{address ? "Switch wallet" : "Connect wallet"}</button>
-            {address && <button onClick={() => void refresh()} disabled={loading || chainId !== 196} className="btn-primary text-sm disabled:opacity-50"><RefreshCw size={15}/>{loading ? "Loading…" : "Refresh claims received"}</button>}
+            {demoMode ? <span className="rounded-xl border border-[#ead9a9] bg-[#fff8e8] px-3 py-2 text-xs font-extrabold text-[#8a651f]">DEMO · NO WALLET</span> : <><span className="rounded-xl bg-white px-3 py-2 text-xs font-semibold text-[#41614f]">{address ? shortAddress(address) : "Wallet not connected"}</span><button onClick={connect} className="btn-secondary text-sm"><Wallet size={15}/>{address ? "Switch wallet" : "Connect wallet"}</button></>}
+            {address && <button onClick={() => void refresh()} disabled={loading || chainId !== 196} className="btn-primary text-sm disabled:opacity-50"><RefreshCw size={15}/>{loading ? "Loading…" : demoMode ? "Refresh sample claims" : "Refresh claims received"}</button>}
           </div>
         </div>
 
@@ -720,7 +816,7 @@ export default function MySureTagDashboard() {
           ))}
         </div>
         <div className="mt-3 rounded-xl border border-[#e3ebe5] bg-white px-4 py-3 text-[11px] leading-5 text-[#718078]">
-          Your wallet has no permanent buyer or seller role. SureTag grants owner access when it matches a product's on-chain owner, and seller access when it matches that product's on-chain seller.
+          {demoMode ? "This workspace contains sample products and claims to demonstrate buyer and seller views. Status changes are saved only in this browser." : "Your wallet has no permanent buyer or seller role. SureTag grants owner access when it matches a product's on-chain owner, and seller access when it matches that product's on-chain seller."}
         </div>
 
         {activeSection === "owned" && <section className="mt-5 panel min-w-0 p-4 sm:p-6">
@@ -855,7 +951,7 @@ export default function MySureTagDashboard() {
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <div><div className="text-[10px] text-[#8a9890]">Your seller review status</div><select className="field mt-1 min-w-[180px] text-sm" value={selected.status} disabled={updating} onChange={e => void changeStatus(selected, e.target.value as ClaimStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select></div>
-                <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + selected.txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-[#187b50]">View transaction <ExternalLink size={13}/></a>
+                {selected.txHash && <a href={"https://www.okx.com/web3/explorer/xlayer/tx/" + selected.txHash} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-[#187b50]">View transaction <ExternalLink size={13}/></a>}
               </div>
               <div className="mt-3 text-[10px] text-[#a0aaa4]">Evidence fingerprint: <span className="mono break-all">{selected.evidenceHash}</span></div>
             </>}
