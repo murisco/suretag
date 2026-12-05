@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   createPublicClient,
   defineChain,
+  fallback,
   http,
   hexToString,
   keccak256,
@@ -84,12 +85,18 @@ const CLAIM_EVENT = {
   ],
 } as const;
 
+const RPC_URLS = Array.from(new Set([
+  process.env.NEXT_PUBLIC_XLAYER_RPC_URL,
+  "https://rpc.xlayer.tech",
+  "https://xlayerrpc.okx.com",
+].filter((url): url is string => Boolean(url && url.trim()))));
+
 const client = createPublicClient({
   chain: X_LAYER,
-  transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", {
-    timeout: 12_000,
-    retryCount: 1,
-  }),
+  transport: fallback(
+    RPC_URLS.map(url => http(url, { timeout: 12_000, retryCount: 0 })),
+    { retryCount: 2, retryDelay: 500 },
+  ),
 });
 
 function normaliseWarranty(value: any) {
@@ -147,7 +154,7 @@ async function findRecentLogs(event: any, args?: Record<string, unknown>) {
   }
 
   const found: any[] = [];
-  const batchSize = 8;
+  const batchSize = 2;
   for (let index = 0; index < ranges.length; index += batchSize) {
     const current = ranges.slice(index, index + batchSize);
     const results = await Promise.all(current.map(range => client.getLogs({
