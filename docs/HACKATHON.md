@@ -1,116 +1,113 @@
-# X Layer TapeOut Accelerate — SureTag submission brief
-
-## Project
+# X Layer TapeOut Accelerate — SureTag
 
 **SureTag — Warranty records you can verify.**
 
-SureTag is a warranty-registration and claim-verification web app for merchants and customers. Merchants create a digital warranty record at the point of sale. Customers can look up the record using a SureTag product ID, review the seller and warranty dates, and submit a claim. The claim decision is evaluated through a TapeOut circuit on X Layer and recorded in the SureTag registry contract when the contract is deployed and the connected wallet signs the transaction.
+SureTag is a product-warranty registration, lookup and claims-management application for merchants and customers. It gives a seller a way to register a product and its warranty period, and gives the customer a durable reference they can use to check coverage and submit a claim.
 
-The goal is to make warranty coverage easier to check and warranty decisions easier to audit, while keeping personal data and raw evidence offchain.
+## What the product does
 
-## Problem and value
+- **Merchant registration:** a seller connects an X Layer wallet, records a product, assigns the customer-owner wallet, and sets purchase and expiry dates.
+- **Customer lookup:** a customer searches with a SureTag product ID or loads warranties assigned to their connected wallet.
+- **Claim submission:** the registered owner can submit a warranty claim against the product record.
+- **Seller inbox:** the seller can retrieve the complaint details after wallet-based authorization and update the operational review status.
+- **Product inventory:** sellers can review and search their registered products.
+- **Privacy boundary:** product metadata and complaint text are kept off-chain. The chain stores warranty fields, metadata fingerprints, claim evidence fingerprints and the TapeOut evaluation result. Complaint text is encrypted at rest in PostgreSQL with AES-256-GCM.
 
-Warranty documents are often split across paper receipts, email threads and merchant systems. Customers may lose proof of purchase, retailers may struggle to distinguish valid claims from expired or unregistered products, and support teams spend time resolving basic questions. SureTag gives both sides a common product record and an explicit, replayable decision rule.
+## The problem and value
 
-SureTag does not claim to prove that a physical item is genuine or that a submitted evidence file is truthful. A metadata/evidence hash proves only that a particular fingerprint was committed, not the truth of the underlying content.
+Warranty information is often spread across paper receipts, email threads and merchant systems. Customers can lose the document they need, while sellers spend time finding records and checking whether a warranty is still active.
 
-## Target users and reach
+SureTag creates a common product-and-warranty reference that can be checked later. It is intended to reduce the effort of finding coverage details and managing after-sales claims.
 
-- Independent electronics retailers and device resellers that issue warranties.
-- Repair shops and after-sales service desks that need to check coverage.
-- Brands and distributors that want a consistent warranty-registration workflow.
-- Customers who want to check expiry dates and retain a durable warranty reference.
+SureTag does **not** independently authenticate a physical product, validate the truth of a seller's warranty promise, or establish that off-chain claim evidence is true. A metadata or evidence hash is a fingerprint of data, not proof that the underlying data is genuine.
 
-Initial go-to-market: direct outreach to electronics retailers and repair businesses; pilot onboarding with small merchants; short product demos and QR-based warranty lookup; partnerships with distributors and warranty administrators; and an API plan for merchants with existing checkout or CRM software.
+## X Layer and TapeOut integration
 
-## Proposed revenue model
+- **Network:** X Layer mainnet, chain ID `196`.
+- **RPC:** `https://rpc.xlayer.tech`.
+- **TapeOut processor:** `0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF`.
+- **Circuit:** Cerebr public AND Neuron, circuit ID `1` (two inputs, one output).
+- **Circuit source:** [Cerebr by NetLayer Labs](https://github.com/NetLayerLabs/Cerebr).
 
-This is a proposal, not current revenue:
-1. **Merchant SaaS:** monthly plans priced by active products, staff seats and reporting features.
-2. **Per-registration usage:** a small fee for each warranty registered above a free allowance.
-3. **API / enterprise plan:** integration access, bulk import, team controls, export and support for brands/distributors.
+SureTag reuses this existing public circuit permissionlessly. SureTag does not own the Cerebr processor or claim to have taped out its own circuit.
 
-Users pay for less manual support work, fewer lost warranty records, better customer retention and a common record that can be checked without relying only on one merchant's private database. Recurring value comes from continued product registrations, claim history and integration into a merchant's sales/service workflow.
-
-## TapeOut ecosystem integration
-
-SureTag uses the existing **Cerebr** processor and its **circuit #1 (AND Neuron, two inputs to one output)** on X Layer mainnet:
-
-- Processor contract: `0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF`
-- Circuit ID: `1`
-- Circuit attribution: [Cerebr by NetLayer Labs](https://github.com/NetLayerLabs/Cerebr)
-- Chain: X Layer mainnet, chain ID `196`
-- RPC: `https://rpc.xlayer.tech`
-
-SureTag reuses this existing public circuit permissionlessly. It does not own the Cerebr processor and does not claim to have taped out its own circuit.
-
-The registry contract calls the processor's `eval(uint256,bytes)` view function when evaluating a claim. The two packed input bits are:
+When a claim is evaluated, the SureTag registry sends two Boolean conditions to the processor:
 - bit 0: a warranty record exists;
-- bit 1: the warranty has not expired.
+- bit 1: the warranty is still active (not expired).
 
-The AND circuit returns 1 only when both facts are true. The contract fails closed if the circuit call fails or its output is malformed. The UI also exposes read-only test vectors so reviewers can independently observe the live circuit output.
+The AND circuit returns `0x01` only when both inputs are true. The registry records the input mask, circuit output, circuit health and eligibility result alongside the claim event. It fails closed when the processor call fails or returns malformed output.
 
-### What TapeOut does in SureTag
+**What this means:** TapeOut evaluates warranty eligibility based on the on-chain record and expiry condition. It does not decide whether the seller should repair or replace a product, and it does not inspect the physical item or the complaint itself.
 
-TapeOut is not a logo or disconnected demo. It is part of the actual claim decision path: the SureTag registry uses circuit #1 to compute the eligibility bit, then records the output and the decision in the claim event and storage.
+## Current deployment status
 
-## X Layer usage
+The live application is deployed at [https://suretag.pro](https://suretag.pro). The production health endpoint is [https://suretag.pro/api/health](https://suretag.pro/api/health). On 5 December 2026, it reported:
+- application healthy;
+- PostgreSQL database ready;
+- registry configuration present;
+- X Layer chain ID `196`.
 
-The SureTag registry is intended for X Layer mainnet. It records product warranty commitments (seller, owner wallet, purchase date, expiry date and metadata hash) and claim outcomes. The app reads the registry and asks a user wallet to sign writes. It never stores a wallet private key or seed phrase.
-
-## New work during this hackathon
-
-The project work being produced for this event includes:
-- the SureTag warranty-registration and customer lookup app;
-- a Solidity warranty registry with owner authorization and duplicate/date validation;
-- the direct TapeOut circuit evaluation inside claim verification;
-- on-chain claim outcome/input/output recording and replay-friendly events;
-- X Layer wallet integration, demo mode, health endpoint and merchant/customer flows;
-- documentation, tests, deployment instructions and a three-minute demo plan.
-
-Only work completed during the event should be represented as hackathon work in the final submission. Keep dated commits and the final demo evidence.
+The SureTag registry address is provided to the production application through the Railway environment variable `NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS` and is intentionally not hard-coded in this repository. The exact public address and live transaction references should be read from the deployed app's public proof endpoint once available; do not substitute the TapeOut processor address for the SureTag registry address.
 
 ## Architecture and trust model
 
-1. Merchant connects an X Layer wallet and creates a warranty record.
-2. The contract stores the product ID, seller, owner, timestamps and metadata fingerprint.
-3. Customer looks up the product ID and reads the registry.
-4. Customer submits a claim from the registered owner wallet with an evidence digest.
-5. The registry calculates record-exists and not-expired bits, calls TapeOut circuit #1, and stores the outcome and circuit response.
-6. Anyone can replay the circuit evaluation from the same two input bits.
+1. The merchant connects an X Layer wallet and registers the warranty in the SureTag registry contract.
+2. The registry stores the product reference, seller, owner, purchase time, expiry time and metadata hash.
+3. The customer looks up the product and reads the registry state.
+4. The registered owner submits a claim with an evidence digest.
+5. The contract derives the record-exists and not-expired bits and calls TapeOut circuit #1.
+6. The contract records the circuit output and eligibility result on X Layer.
+7. The customer separately signs a short-lived wallet challenge so the complaint text can be encrypted and delivered to the seller's off-chain inbox.
 
-The chain does not inspect the physical product, receipt or repair evidence. SureTag must use seller onboarding and operational processes for off-chain truth. Personal details and raw evidence should remain offchain. Local demo data is explicitly labelled and must never be presented as a chain record.
+Seller review labels such as New, Under review, Approved and Rejected are off-chain operational statuses. They do not change the TapeOut eligibility output.
 
-## Current submission fields
+## Target users and acquisition
 
-- Product/service: SureTag warranty registration and verifiable claim decisions.
-- Target users: retailers, repair shops, distributors, brands and customers.
-- Access link: https://suretag-production.up.railway.app (Railway deployment is online; current app is in clearly labelled Demo Mode until the SureTagRegistry contract is deployed).
-- TapeOut ecosystem feature: Cerebr processor circuit #1, called through eval by SureTagRegistry; see processor address and ID above.
-- SureTagRegistry address: pending user-approved X Layer deployment.
-- Demo video: pending recording; maximum length three minutes.
+Initial target users:
+- independent electronics retailers and device resellers;
+- appliance shops;
+- repair shops and after-sales service desks;
+- manufacturers and distributors;
+- customers who want a durable warranty reference.
 
-## Three-minute demo outline
+Initial acquisition approach:
+- direct outreach to electronics and appliance retailers;
+- onboarding a small number of merchants for pilot use;
+- demonstrations at the point of sale and QR-based product lookup;
+- partnerships with distributors, repair businesses and warranty administrators;
+- integrations for merchants with existing checkout or CRM systems.
 
-- 0:00–0:25 — Show the warranty problem and SureTag's customer/merchant value.
-- 0:25–0:55 — Merchant registers a product and assigns an owner.
-- 0:55–1:25 — Customer looks up the product and checks expiry.
-- 1:25–2:10 — Submit an active and an expired claim; show circuit inputs and outputs.
-- 2:10–2:40 — Open the X Layer transaction/event and show the processor/circuit reference.
-- 2:40–3:00 — Explain customers, merchant acquisition and the proposed SaaS/usage/API model.
+## Proposed revenue model
 
-## Final submission checklist
+The following is a proposed model, not current revenue:
+1. **Merchant subscriptions:** recurring plans based on active products, staff seats and reporting features.
+2. **Per-product registration:** usage fees above a free monthly allowance.
+3. **Enterprise/API plans:** bulk registration, integrations, exports, team management and support.
 
-- [x] Working app access link (https://suretag-production.up.railway.app).
-- [ ] Product and customer problem described.
-- [ ] Target users and acquisition approach described.
-- [ ] Revenue model and user retention rationale described.
-- [ ] Exact TapeOut project/features used are named and linked.
-- [ ] Actual TapeOut evaluation is part of the claim decision path.
-- [ ] X Layer registry contract is deployed and verified (requires user-controlled wallet deployment).
-- [ ] Correct processor contract address and circuit ID are recorded in the form/materials.
-- [ ] At least one live registration and claim transaction demonstrated (blocked until registry deployment).
-- [ ] New hackathon work is identified and supported by commits.
-- [ ] Three-minute demo video prepared and checked.
-- [ ] No demo/local data is represented as an on-chain record.
-- [ ] README and deployment instructions are accurate.
+Merchants would pay to reduce manual warranty administration, make product records easier to retrieve and improve after-sales service. Continued registrations, claims history and integrations create recurring utility.
+
+## Security and data limitations
+
+- Wallet transactions are signed by the user's wallet; SureTag does not collect private keys or seed phrases.
+- The seller inbox requires a fresh wallet signature and checks the claim transaction and evidence fingerprint before saving the complaint.
+- Complaint text is encrypted at rest with AES-256-GCM. Losing the encryption key would make previously encrypted complaint text unrecoverable.
+- Personal data and raw claim evidence should not be written on-chain.
+- Hashes are fingerprints, not proof of truth or authenticity.
+- Demo/local records must be labelled clearly and must never be presented as X Layer records.
+
+## Test coverage and development
+
+The Solidity tests cover:
+- a valid active warranty returning a positive AND result;
+- an expired warranty returning a negative result;
+- a malformed TapeOut response failing closed.
+
+The web CI should run TypeScript checks, a production build and the Foundry contract tests.
+
+## Repository and access
+
+- **Website:** [https://suretag.pro](https://suretag.pro)
+- **GitHub:** [https://github.com/murisco/suretag](https://github.com/murisco/suretag)
+- **TapeOut circuit source:** [Cerebr by NetLayer Labs](https://github.com/NetLayerLabs/Cerebr)
+- **Network:** X Layer mainnet (chain ID 196)
+
