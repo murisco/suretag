@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { isAddress, type Address } from "viem";
-import { consumeWalletChallenge, ensureClaimsSchema, getDb } from "@/lib/claims-db";
+import { ensureClaimsSchema, getDb, requireWalletSession } from "@/lib/claims-db";
 import { getCountryOption } from "@/lib/country-currency";
 import { keccak256, stringToHex } from "viem";
 import { verifyRegistrationProof } from "@/lib/product-verification";
@@ -63,12 +63,7 @@ export async function POST(request: NextRequest) {
       return Response.json({ error: "The saved country and price do not match the product metadata fingerprint." }, { status: 400 });
     }
 
-    const authorized = await consumeWalletChallenge({
-      address, action: "seller-product-register",
-      nonce: typeof body.nonce === "string" ? body.nonce : "",
-      message: typeof body.message === "string" ? body.message : "",
-      signature: typeof body.signature === "string" ? body.signature : "",
-    });
+    const authorized = await requireWalletSession(request, address);
     if (!authorized) return Response.json({ error: "Seller wallet authorization expired or was invalid. Retry metadata delivery." }, { status: 401 });
 
     const registry = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
