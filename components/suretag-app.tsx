@@ -205,8 +205,8 @@ const decodeProductId = (hash: Hex) => {
 };
 const daysLeft = (expiresAt: number) => Math.ceil((expiresAt * 1000 - Date.now()) / 86400000);
 
-function getSavedLocalProducts(): ProductRecord[] {
-  const saved = typeof window !== "undefined" ? localStorage.getItem("suretag-demo-products") : null;
+function getSavedLocalProducts(storageKey = "suretag-demo-products"): ProductRecord[] {
+  const saved = typeof window !== "undefined" ? localStorage.getItem(storageKey) : null;
   if (!saved) return [];
   try {
     const parsed = JSON.parse(saved);
@@ -220,8 +220,9 @@ function getSavedLocalProducts(): ProductRecord[] {
   }
 }
 
-export default function SureTagApp() {
-  const registryConfigured = Boolean(REGISTRY_ADDRESS && isAddress(REGISTRY_ADDRESS));
+export default function SureTagApp({ demoMode = false }: { demoMode?: boolean }) {
+  // Demo mode reuses the production UI but disables every wallet/transaction path.
+  const registryConfigured = !demoMode && Boolean(REGISTRY_ADDRESS && isAddress(REGISTRY_ADDRESS));
   const [walletAddress, setWalletAddress] = useState<Address | null>(null);
   const [walletChain, setWalletChain] = useState<number | null>(null);
   const [walletConnectPromptOpen, setWalletConnectPromptOpen] = useState(false);
@@ -266,6 +267,67 @@ export default function SureTagApp() {
   const [warrantySearchProgress, setWarrantySearchProgress] = useState("");
 
   useEffect(() => {
+    if (demoMode) {
+      window.history.scrollRestoration = "manual";
+      if (window.location.hash) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+      window.scrollTo(0, 0);
+      walletManuallyDisconnectedRef.current = true;
+
+      const serial = "STG-DEMO-0001";
+      const owner = "0x2222222222222222222222222222222222222222" as Address;
+      const purchasedAt = Math.floor(new Date("2026-11-01T00:00:00Z").getTime() / 1000);
+      const savedProducts = getSavedLocalProducts("suretag-demo-products:workspace").filter(item => item.demo);
+      let sample = savedProducts.find(item => item.serial === serial);
+      if (!sample) {
+        const name = "iPhone 16 Pro";
+        const brandName = "Apple";
+        const sellerCountryCode = "NG";
+        const currencyCode = "NGN";
+        const priceAmount = "2500000";
+        const metadataHash = keccak256(stringToHex(JSON.stringify({
+          name, brand: brandName, serial, sellerCountryCode, currencyCode, priceAmount,
+        })));
+        sample = {
+          serial,
+          hash: encodeProductId(serial),
+          name,
+          brand: brandName,
+          seller: "DEMO SELLER",
+          owner,
+          purchasedAt,
+          expiresAt: purchasedAt + 365 * 86400,
+          metadataHash,
+          exists: true,
+          demo: true,
+          sellerCountryCode,
+          priceAmount,
+          currencyCode,
+        };
+        storeProductMetadata(sample);
+      }
+
+      const workspaceProducts = getSavedLocalProducts("suretag-demo-products:workspace").filter(item => item.demo);
+      setRecord(sample);
+      setLookupValue(sample.serial);
+      setProductName("iPhone 16 Pro");
+      setBrand("Apple");
+      setOwnerValue(owner);
+      setPurchaseDate("2026-11-01");
+      setWarrantyDays("365");
+      setSellerCountryCode("NG");
+      setProductPrice("2500000");
+      setClaimNote("The phone stops charging during normal use.");
+      setBuyerProducts(workspaceProducts.map(item => ({ ...item, txHash: "" })));
+      setBuyerProductsLoaded(true);
+      setBuyerProductsMessage("Loaded sample products for this demo workspace. These records are local to this browser.");
+      setWalletAddress(null);
+      setWalletChain(null);
+      runCircuitCheck();
+      return;
+    }
+
     // Always start at the top after a reload, including when a section hash was left in the URL.
     window.history.scrollRestoration = "manual";
     if (window.location.hash) {
@@ -319,7 +381,7 @@ export default function SureTagApp() {
       provider?.removeListener?.("accountsChanged", onAccountsChanged);
       provider?.removeListener?.("chainChanged", onChainChanged);
     };
-  }, []);
+  }, [demoMode]);
 
   useEffect(() => {
     setMyWarranties([]);
@@ -335,9 +397,11 @@ export default function SureTagApp() {
   useEffect(() => {
     let active = true;
     const loadCountryPreference = async () => {
-      const savedLocal = walletAddress
-        ? localStorage.getItem("suretag-seller-country:" + walletAddress.toLowerCase())
-        : localStorage.getItem("suretag-seller-country:guest");
+      const savedLocal = demoMode
+        ? localStorage.getItem("suretag-seller-country:demo")
+        : walletAddress
+          ? localStorage.getItem("suretag-seller-country:" + walletAddress.toLowerCase())
+          : localStorage.getItem("suretag-seller-country:guest");
       const fallback = savedLocal || getBrowserCountryCode();
       if (!walletAddress) {
         setSellerCountryCode(fallback);
@@ -357,7 +421,7 @@ export default function SureTagApp() {
     };
     void loadCountryPreference();
     return () => { active = false; };
-  }, [walletAddress]);
+  }, [walletAddress, demoMode]);
 
   useEffect(() => {
     if (!lookupFeedback) return;
@@ -557,6 +621,13 @@ export default function SureTagApp() {
   }
 
   async function saveSellerCountryPreference() {
+    if (demoMode) {
+      const selected = getCountryOption(sellerCountryCode);
+      if (!selected) { setError("Choose a valid seller country."); return; }
+      localStorage.setItem("suretag-seller-country:demo", selected.code);
+      setNotice("Demo seller preference saved locally. No wallet signature or transaction was requested.");
+      return;
+    }
     if (!walletAddress) {
       setError("Connect the seller wallet before saving your country preference.");
       return;
@@ -599,17 +670,18 @@ export default function SureTagApp() {
   }
 
   function storeProductMetadata(product: ProductRecord) {
-    const saved = getSavedLocalProducts().filter(p => p.serial !== product.serial);
+    const storageKey = demoMode ? "suretag-demo-products:workspace" : "suretag-demo-products";
+    const saved = getSavedLocalProducts(storageKey).filter(p => p.serial !== product.serial);
     saved.push(product);
-    localStorage.setItem("suretag-demo-products", JSON.stringify(saved));
-    localStorage.setItem("suretag-meta-" + product.serial, JSON.stringify({
+    localStorage.setItem(storageKey, JSON.stringify(saved));
+    localStorage.setItem((demoMode ? "suretag-demo-meta-" : "suretag-meta-") + product.serial, JSON.stringify({
       name: product.name, brand: product.brand,
       sellerCountryCode: product.sellerCountryCode,
       priceAmount: product.priceAmount,
       currencyCode: product.currencyCode,
     }));
     if (product.sellerCountryCode) {
-      const key = product.seller && isAddress(product.seller) ? product.seller.toLowerCase() : "guest";
+      const key = demoMode ? "demo" : product.seller && isAddress(product.seller) ? product.seller.toLowerCase() : "guest";
       localStorage.setItem("suretag-seller-country:" + key, product.sellerCountryCode);
     }
   }
@@ -703,6 +775,10 @@ export default function SureTagApp() {
         setNotice("Demo record created locally. It is not an on-chain warranty record.");
       }
       setRecord(product);
+      if (demoMode) {
+        setBuyerProducts(current => [...current.filter(item => item.serial !== product.serial), { ...product, txHash: "" }]);
+        setBuyerProductsLoaded(true);
+      }
       setLookupValue(serial);
       setRegistrationSuccess((registryConfigured ? "Warranty registered successfully on X Layer." : "Demo record created successfully.") + " Product ID: " + serial);
       setActiveTab("customer");
@@ -982,6 +1058,15 @@ export default function SureTagApp() {
   async function loadBuyerProducts() {
     setBuyerProductsError("");
     setBuyerProductsMessage("");
+    if (demoMode) {
+      const products = getSavedLocalProducts("suretag-demo-products:workspace")
+        .filter(item => item.demo)
+        .map(item => ({ ...item, txHash: "" }));
+      setBuyerProducts(products);
+      setBuyerProductsLoaded(true);
+      setBuyerProductsMessage(`Loaded ${products.length} sample product record${products.length === 1 ? "" : "s"}. No wallet or transaction is needed in demo mode.`);
+      return;
+    }
     if (!registryConfigured) {
       setBuyerProductsError("My Products requires the live X Layer registry.");
       return;
@@ -1140,7 +1225,7 @@ export default function SureTagApp() {
       <div className="bg-[#102b21] text-white">
         <div className="container-shell flex h-9 items-center justify-center gap-2 text-[11px] text-emerald-100/80 sm:justify-start">
           <span className="h-1.5 w-1.5 rounded-full bg-[#75e3a4]" />
-          Built for X Layer TapeOut Accelerate
+          {demoMode ? "DEMO MODE · SAMPLE DATA ONLY · NO WALLET OR TRANSACTIONS" : "Built for X Layer TapeOut Accelerate"}
         </div>
       </div>
 
@@ -1154,11 +1239,13 @@ export default function SureTagApp() {
           <a href="#tapeout" className="hover:text-[#126744]">TapeOut layer</a>
           <a href="#merchant" className="hover:text-[#126744]">For merchants</a>
           <a href="/proof" className="hover:text-[#126744]">On-chain proof</a>
-          <a href="/account" className="hover:text-[#126744]">My SureTag</a>
-          <a href="/demo" className="rounded-full bg-[#eaf7ee] px-3 py-1.5 font-extrabold text-[#176a45] hover:bg-[#dcf2e3]">Try demo</a>
+          <a href={demoMode ? "#my-products" : "/account"} className="hover:text-[#126744]">My SureTag</a>
+          {demoMode
+            ? <a href="/" className="rounded-full bg-[#eaf7ee] px-3 py-1.5 font-extrabold text-[#176a45] hover:bg-[#dcf2e3]">Live website</a>
+            : <a href="/demo" className="rounded-full bg-[#eaf7ee] px-3 py-1.5 font-extrabold text-[#176a45] hover:bg-[#dcf2e3]">Try demo</a>}
         </nav>
         <div className="relative hidden lg:block">
-          {walletAddress ? <>
+          {demoMode ? <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e3d3a6] bg-[#fff9e9] px-3 py-2 text-[10px] font-extrabold text-[#8a641f]"><Sparkles size={13}/> DEMO · NO WALLET</span> : walletAddress ? <>
             <button
               type="button"
               onClick={() => setWalletMenuOpen(open => !open)}
@@ -1186,9 +1273,9 @@ export default function SureTagApp() {
           {menuOpen ? <X size={19}/> : <Menu size={19}/>}
         </button>
       </header>
-      {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><a href="/demo" onClick={()=>setMenuOpen(false)} className="font-extrabold text-[#176a45]">Try wallet-free demo</a><button onClick={() => walletAddress ? setWalletMenuOpen(open => !open) : void connectWallet()} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}{walletAddress && <ChevronDown size={13}/>}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}{walletAddress && walletMenuOpen && <div className="rounded-xl border border-[#dfe9e2] bg-white p-3"><div className="mono break-all text-[10px] text-[#718078]">{walletAddress}</div><button type="button" onClick={disconnectWallet} className="mt-3 w-full rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d]">Disconnect wallet</button></div>}</div></div>}
+      {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href={demoMode ? "#my-products" : "/account"} onClick={()=>setMenuOpen(false)}>My SureTag</a>{demoMode ? <a href="/" onClick={()=>setMenuOpen(false)} className="font-extrabold text-[#176a45]">Return to live website</a> : <a href="/demo" onClick={()=>setMenuOpen(false)} className="font-extrabold text-[#176a45]">Try wallet-free demo</a>}{demoMode ? <span className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-700">Demo mode · No wallet</span> : <button onClick={() => walletAddress ? setWalletMenuOpen(open => !open) : void connectWallet()} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}{walletAddress && <ChevronDown size={13}/>}</button>}{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}{walletAddress && walletMenuOpen && <div className="rounded-xl border border-[#dfe9e2] bg-white p-3"><div className="mono break-all text-[10px] text-[#718078]">{walletAddress}</div><button type="button" onClick={disconnectWallet} className="mt-3 w-full rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d]">Disconnect wallet</button></div>}</div></div>}
 
-      {walletConnectPromptOpen && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[#071b12]/60 px-4 py-6 backdrop-blur-sm">
+      {!demoMode && walletConnectPromptOpen && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[#071b12]/60 px-4 py-6 backdrop-blur-sm">
         <div role="dialog" aria-modal="true" aria-labelledby="wallet-connect-title" className="w-full max-w-md rounded-[26px] border border-[#e2ece5] bg-white p-6 shadow-[0_24px_80px_rgba(0,0,0,0.24)]">
           <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e8f6ed] text-[#167548]"><Wallet size={22}/></div>
           <h2 id="wallet-connect-title" className="text-xl font-extrabold text-[#142c22]">Approve wallet connection</h2>
@@ -1216,7 +1303,9 @@ export default function SureTagApp() {
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <a href="#lookup" className="btn-primary">Check a warranty <ArrowRight size={16}/></a>
             <a href="#merchant" className="btn-secondary">Register a product <Store size={16}/></a>
-            <a href="/demo" className="btn-secondary">Explore demo <Sparkles size={16}/></a>
+            {demoMode
+              ? <a href="/" className="btn-secondary">Back to live website <ExternalLink size={16}/></a>
+              : <a href="/demo" className="btn-secondary">Explore demo <Sparkles size={16}/></a>}
           </div>
           <div className="mt-9 flex flex-wrap items-center gap-x-7 gap-y-3 text-[11px] font-semibold text-[#718078]">
             <span className="flex items-center gap-2"><LockKeyhole size={14} className="text-[#17885a]"/> Wallet-signed records</span>
@@ -1334,15 +1423,15 @@ export default function SureTagApp() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e8f5ec] text-[#187b4e]"><PackageCheck size={18}/></span><h3 className="text-[18px] font-extrabold text-[#244333]">My Products</h3></div>
-                <p className="mt-2 text-[11px] leading-5 text-[#829087]">View warranties registered to your connected customer wallet.</p>
+                <p className="mt-2 text-[11px] leading-5 text-[#829087]">{demoMode ? "View the sample products in this demo workspace." : "View warranties registered to your connected customer wallet."}</p>
                 {walletAddress && <div className="mono mt-1 text-[10px] text-[#84938a]">{shortAddress(walletAddress)}</div>}
               </div>
-              <button type="button" onClick={() => void loadBuyerProducts()} disabled={buyerProductsBusy || !registryConfigured} className="btn-primary text-[11px] disabled:opacity-50">
-                {buyerProductsBusy ? "Loading products…" : buyerProductsLoaded ? "Refresh my products" : "Connect & load products"} <ArrowRight size={13}/>
+              <button type="button" onClick={() => void loadBuyerProducts()} disabled={buyerProductsBusy || (!registryConfigured && !demoMode)} className="btn-primary text-[11px] disabled:opacity-50">
+                {buyerProductsBusy ? "Loading products…" : buyerProductsLoaded ? "Refresh my products" : demoMode ? "Load sample products" : "Connect & load products"} <ArrowRight size={13}/>
               </button>
             </div>
             <div className="mt-3 flex items-start gap-2 rounded-lg bg-[#f5f8f5] px-3 py-2 text-[10px] leading-5 text-[#7b8a81]">
-              <Wallet size={13} className="mt-0.5 shrink-0 text-[#278257]"/> You will sign a read-only wallet message to prove ownership. This does not send a blockchain transaction or spend gas.
+              {demoMode ? <PackageCheck size={13} className="mt-0.5 shrink-0 text-[#278257]"/> : <Wallet size={13} className="mt-0.5 shrink-0 text-[#278257]"/>} {demoMode ? "Demo records are stored locally in this browser. No wallet signature or blockchain transaction is requested." : "You will sign a read-only wallet message to prove ownership. This does not send a blockchain transaction or spend gas."}
             </div>
             {buyerProductsMessage && <div role="status" className="mt-3 rounded-lg border border-[#d5eadc] bg-[#f0faf3] px-3 py-2 text-[10px] leading-5 text-[#226746]">{buyerProductsMessage}</div>}
             {buyerProductsError && <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] leading-5 text-red-700">{buyerProductsError}</div>}
@@ -1401,7 +1490,7 @@ export default function SureTagApp() {
             <div className="sm:col-span-2 rounded-xl border border-[#e1eae3] bg-[#f8fbf8] p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div><div className="text-[11px] font-extrabold text-[#31503e]">Seller country & default currency</div><p className="mt-1 text-[10px] text-[#849189]">Choose where your business is based. SureTag uses that country's primary currency for product prices.</p></div>
-                <button type="button" onClick={() => void saveSellerCountryPreference()} disabled={!walletAddress || sellerCountrySaving} className="text-[10px] font-extrabold text-[#187b50] underline disabled:opacity-40">{sellerCountrySaving ? "Saving…" : "Save as my seller default"}</button>
+                <button type="button" onClick={() => void saveSellerCountryPreference()} disabled={(!walletAddress && !demoMode) || sellerCountrySaving} className="text-[10px] font-extrabold text-[#187b50] underline disabled:opacity-40">{sellerCountrySaving ? "Saving…" : "Save as my seller default"}</button>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -1409,7 +1498,7 @@ export default function SureTagApp() {
                   <select id="seller-country" className="field" value={sellerCountryCode} onChange={e => {
                     const code = e.target.value;
                     setSellerCountryCode(code);
-                    const key = walletAddress ? walletAddress.toLowerCase() : "guest";
+                    const key = demoMode ? "demo" : walletAddress ? walletAddress.toLowerCase() : "guest";
                     localStorage.setItem("suretag-seller-country:" + key, code);
                   }}>
                     {COUNTRY_OPTIONS.map(country => <option key={country.code} value={country.code}>{country.flag} {country.name}</option>)}
@@ -1429,11 +1518,11 @@ export default function SureTagApp() {
             </div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="product-name">PRODUCT NAME</label><input id="product-name" className="field" placeholder="Enter product name" value={productName} onChange={e=>setProductName(e.target.value)} required minLength={2} maxLength={80}/></div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="brand">BRAND / MAKER</label><input id="brand" className="field" placeholder="Enter brand or maker" value={brand} onChange={e=>setBrand(e.target.value)} required minLength={2} maxLength={60}/></div>
-            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="owner">CUSTOMER WALLET ADDRESS</label><input id="owner" className="field mono text-[11px]" value={ownerValue} onChange={e=>setOwnerValue(e.target.value)} placeholder="0x…" required/></div>
+            <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="owner">{demoMode ? "SAMPLE CUSTOMER WALLET ADDRESS" : "CUSTOMER WALLET ADDRESS"}</label><input id="owner" className="field mono text-[11px]" value={ownerValue} onChange={e=>setOwnerValue(e.target.value)} placeholder="0x…" required/></div>
             <div><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="purchase-date">PURCHASE DATE</label><input id="purchase-date" type="date" className="field" value={purchaseDate} onChange={e=>setPurchaseDate(e.target.value)} required/></div>
             <div className="sm:col-span-2"><label className="mb-2 block text-[10px] font-extrabold text-[#6f8076]" htmlFor="warranty-days">WARRANTY DURATION</label><select id="warranty-days" className="field" value={warrantyDays} onChange={e=>setWarrantyDays(e.target.value)}><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option></select></div>
             <div className="sm:col-span-2 flex flex-col justify-between gap-3 rounded-xl bg-[#f6f9f6] p-4 sm:flex-row sm:items-center">
-              <div className="max-w-[430px] text-[10px] leading-5 text-[#7b8c81]">The seller wallet is taken from your connected wallet in on-chain mode. Product details stay offchain; only a cryptographic fingerprint is registered.</div>
+              <div className="max-w-[430px] text-[10px] leading-5 text-[#7b8c81]">{demoMode ? "This creates a local sample warranty record using the details above. No wallet approval or transaction is requested." : "The seller wallet is taken from your connected wallet in on-chain mode. Product details stay offchain; only a cryptographic fingerprint is registered."}</div>
               <button type="submit" disabled={busy} className="btn-primary shrink-0 disabled:opacity-50">{busy ? "Registering…" : registryConfigured ? "Connect & register" : "Create demo record"} <ArrowRight size={14}/></button>
             </div>
           </form>
