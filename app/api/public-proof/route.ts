@@ -132,23 +132,35 @@ function decodeProductId(value: Hex) {
 
 async function findRecentLogs(event: any, args?: Record<string, unknown>) {
   const latest = await client.getBlockNumber();
-  const chunk = 2_000n;
+  // The public X Layer RPC limits eth_getLogs to a maximum 100-block range.
+  // Scan backward in 100-block slices, with small parallel batches, and stop
+  // once enough recent matching events are found.
+  const chunk = 100n;
   const maxLookback = 20_000n;
   const earliest = latest > maxLookback ? latest - maxLookback : 0n;
-  const found: any[] = [];
+  const ranges: Array<{ fromBlock: bigint; toBlock: bigint }> = [];
   for (let end = latest; end >= earliest; ) {
-    const start = end - earliest + 1n > chunk ? end - chunk + 1n : earliest;
-    const batch = await client.getLogs({
+    const fromBlock = end - earliest + 1n > chunk ? end - chunk + 1n : earliest;
+    ranges.push({ fromBlock, toBlock: end });
+    if (fromBlock === earliest) break;
+    end = fromBlock - 1n;
+  }
+
+  const found: any[] = [];
+  const batchSize = 8;
+  for (let index = 0; index < ranges.length; index += batchSize) {
+    const current = ranges.slice(index, index + batchSize);
+    const results = await Promise.all(current.map(range => client.getLogs({
       address: REGISTRY as Address,
       event,
       args: args as any,
-      fromBlock: start,
-      toBlock: end,
-    } as any);
-    found.push(...batch);
-    if (found.length >= 8 || start === earliest) break;
-    end = start - 1n;
+      fromBlock: range.fromBlock,
+      toBlock: range.toBlock,
+    } as any)));
+    for (const logs of results) found.push(...logs);
+    if (found.length >= 8) break;
   }
+
   return found.sort((a, b) => Number(b.blockNumber - a.blockNumber));
 }
 
