@@ -13,6 +13,7 @@ import {
   type Eip1193Provider,
   type InjectedWalletChoice,
 } from "@/lib/evm-wallets";
+import { ensureWalletSession } from "@/lib/wallet-session-client";
 import { COUNTRY_OPTIONS, formatProductPrice, getBrowserCountryCode, getCountryOption } from "@/lib/country-currency";
 import {
   ArrowDownRight, ArrowRight, BadgeCheck, Box, Check, CheckCircle2,
@@ -693,6 +694,9 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
       }
       if (chainId !== 196) throw new Error("Switch your wallet to X Layer mainnet (chain ID 196) first.");
 
+      // One wallet-ownership signature establishes the reusable 24-hour app session.
+      await ensureWalletSession(provider, accountList[0] as Address);
+
       // Keep the chosen provider for every later signature and transaction.
       walletProviderRef.current = provider;
       provider.on?.("accountsChanged", (accounts: string[]) => {
@@ -727,6 +731,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     // Clear SureTag's local session first.
     walletManuallyDisconnectedRef.current = true;
     localStorage.setItem(WALLET_DISCONNECT_STORAGE_KEY, "1");
+    void fetch("/api/auth/session", { method: "DELETE", credentials: "same-origin" }).catch(() => undefined);
     setWalletAddress(null);
     setWalletChain(null);
     setWalletMenuOpen(false);
@@ -800,7 +805,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     setWalletMenuOpen(false);
     setWalletAddress(addresses[0]);
     setWalletChain(chainId);
-    return { wallet, account: addresses[0] };
+    return { wallet, account: addresses[0], provider };
   }
 
   async function deliverClaimToSeller(payload: PendingComplaint) {
@@ -808,19 +813,13 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     if (account.toLowerCase() !== payload.claimant.toLowerCase()) {
       throw new Error("Reconnect the customer wallet that submitted this claim to deliver the complaint.");
     }
-    const challengeResponse = await fetch("/api/claims/challenge", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ address: account, action: "submit" }),
-    });
-    const challenge = await challengeResponse.json();
-    if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare complaint delivery.");
-    const signature = await wallet.signMessage({ account, message: challenge.message });
+    await ensureWalletSession(walletProviderRef.current, account);
     const saveResponse = await fetch("/api/claims/submit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
       body: JSON.stringify({
-        address: account, nonce: challenge.nonce, message: challenge.message, signature,
+        address: account,
         txHash: payload.txHash, productId: payload.productId, productHash: payload.productHash,
         productName: payload.productName, brand: payload.brand, complaint: payload.complaint,
       }),
@@ -866,20 +865,14 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     setError("");
     setNotice("");
     try {
-      const { wallet, account } = await getWalletClient();
-      const challengeResponse = await fetch("/api/claims/challenge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: account, action: "seller-profile" }),
-      });
-      const challenge = await challengeResponse.json();
-      if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare seller profile authorization.");
-      const signature = await wallet.signMessage({ account, message: challenge.message });
+      const { account, provider } = await getWalletClient();
+      await ensureWalletSession(provider, account);
       const response = await fetch("/api/seller/profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify({
-          address: account, nonce: challenge.nonce, message: challenge.message, signature,
+          address: account,
           countryCode: selected.code, currencyCode: selected.currencyCode,
         }),
       });
@@ -967,19 +960,14 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
         storeProductMetadata(product);
         let metadataMessage = "Warranty registered on X Layer.";
         try {
-          const challengeResponse = await fetch("/api/claims/challenge", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ address: account, action: "seller-product-register" }),
-          });
-          const challenge = await challengeResponse.json();
-          if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare product metadata storage.");
-          const signature = await wallet.signMessage({ account, message: challenge.message });
+          const { provider } = await getWalletClient();
+          await ensureWalletSession(provider, account);
           const metadataResponse = await fetch("/api/products/register", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
             body: JSON.stringify({
-              address: account, nonce: challenge.nonce, message: challenge.message, signature,
+              address: account,
               txHash: tx, productId: serial, productHash: hash, productName: product.name,
               brand: product.brand, owner, purchasedAt: bought, expiresAt: expiry, metadataHash,
               sellerCountryCode: country.code, priceAmount, currencyCode: country.currencyCode,
@@ -1300,25 +1288,13 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
 
     setBuyerProductsBusy(true);
     try {
-      const { wallet, account } = await getWalletClient();
-      const challengeResponse = await fetch("/api/claims/challenge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ address: account, action: "buyer-products" }),
-      });
-      const challenge = await challengeResponse.json();
-      if (!challengeResponse.ok) throw new Error(challenge.error || "Could not prepare buyer wallet authorization.");
-
-      const signature = await wallet.signMessage({ account, message: challenge.message });
+      const { account, provider } = await getWalletClient();
+      await ensureWalletSession(provider, account);
       const response = await fetch("/api/products/owned", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          address: account,
-          nonce: challenge.nonce,
-          message: challenge.message,
-          signature,
-        }),
+        credentials: "same-origin",
+        body: JSON.stringify({ address: account }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not load products registered to this wallet.");
