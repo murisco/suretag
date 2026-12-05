@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPublicClient, createWalletClient, custom, defineChain, hexToString, http, type Address, type Hex } from "viem";
+import { createPublicClient, defineChain, hexToString, http, type Address, type Hex } from "viem";
 import { formatProductPrice, getCountryOption } from "@/lib/country-currency";
 import { getLegacyWalletName, loadWalletConnectProvider, normalizeWalletChainId, type Eip1193Provider, type InjectedWalletChoice } from "@/lib/evm-wallets";
 import { ensureWalletSession } from "@/lib/wallet-session-client";
