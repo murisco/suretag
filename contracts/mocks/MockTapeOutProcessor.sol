@@ -14,6 +14,8 @@ contract MockTapeOutProcessor {
         require(!shouldRevert, "mock processor unavailable");
         if (malformed) return hex"0001";
         uint8 mask = uint8(inputs[0]);
-        return (mask & 0x03) == 0x03 ? hex"01" : hex"00";
+        bytes memory output = new bytes(1);
+        output[0] = (mask & 0x03) == 0x03 ? bytes1(0x01) : bytes1(0x00);
+        return output;
     }
 }
