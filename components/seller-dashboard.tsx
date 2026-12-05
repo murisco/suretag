@@ -29,6 +29,7 @@ const X_LAYER = defineChain({
 
 const REGISTRY_ADDRESS = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
 const WALLETCONNECT_PROJECT_ID = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "";
+const WALLET_DISCONNECT_STORAGE_KEY = "suretag-wallet-disconnected";
 const publicClient = createPublicClient({
   chain: X_LAYER,
   transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", { timeout: 15_000, retryCount: 0 }),
@@ -329,13 +330,14 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     };
 
     const syncProvider = async (provider: Eip1193Provider) => {
+      if (localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) === "1") return;
       try {
         const [accounts, chain] = await Promise.all([
           provider.request({ method: "eth_accounts" }),
           provider.request({ method: "eth_chainId" }),
         ]);
         const list = Array.isArray(accounts) ? accounts as string[] : [];
-        if (!active || !list[0]) return;
+        if (!active || !list[0] || localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) === "1") return;
         publishWallet(provider, list[0], chain);
       } catch {
         // A wallet without an existing permission is connected only after an explicit user action.
@@ -349,7 +351,9 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
       }>).detail;
       if (!detail?.provider) return;
       addWallet(detail.info || {}, detail.provider);
-      if (!walletProviderRef.current) void syncProvider(detail.provider);
+      if (!walletProviderRef.current && localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) !== "1") {
+        void syncProvider(detail.provider);
+      }
     };
 
     window.addEventListener("eip6963:announceProvider", handleAnnouncement);
@@ -358,7 +362,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     if (window.ethereum) {
       const injected = window.ethereum as Eip1193Provider;
       addWallet({ uuid: "legacy-window-ethereum", name: getLegacyWalletName(injected) }, injected);
-      void syncProvider(injected);
+      if (localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) !== "1") void syncProvider(injected);
       injected.on?.("accountsChanged", (accounts: string[]) => {
         if (walletProviderRef.current !== injected) return;
         setAddress((accounts?.[0] as Address) || null);
@@ -399,15 +403,40 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
             setChainId(null);
           }
         });
-        if (provider.session && !walletProviderRef.current) await syncProvider(provider);
+        if (
+          provider.session &&
+          !walletProviderRef.current &&
+          localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) !== "1"
+        ) await syncProvider(provider);
       }).catch(() => {
         if (active) setWalletConnectReady(false);
       });
     }
 
+    const handleWalletStorage = (event: StorageEvent) => {
+      if (event.key !== WALLET_DISCONNECT_STORAGE_KEY) return;
+      if (event.newValue === "1") {
+        walletProviderRef.current = null;
+        setWalletProvider(null);
+        setAddress(null);
+        setChainId(null);
+        setClaims([]);
+        setSelectedId(null);
+        setNotice("Wallet disconnected from SureTag.");
+        return;
+      }
+
+      // The key is removed only after an explicit successful connection on
+      // another SureTag page/tab. Reflect that already-approved session here.
+      const provider = walletConnectProviderRef.current || window.ethereum as Eip1193Provider | undefined;
+      if (provider) void syncProvider(provider);
+    };
+
+    window.addEventListener("storage", handleWalletStorage);
     return () => {
       active = false;
       window.removeEventListener("eip6963:announceProvider", handleAnnouncement);
+      window.removeEventListener("storage", handleWalletStorage);
     };
   }, [demoMode]);
 
@@ -440,6 +469,9 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
         if (!provider) {
           throw new Error("Wallet connection is unavailable. Please refresh SureTag and try again.");
         }
+        if (localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) === "1" && provider.session) {
+          await provider.disconnect();
+        }
         if (!provider.session) await provider.connect();
       } else {
         const approved = await provider.request({ method: "eth_requestAccounts" });
@@ -471,6 +503,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
       }
       if (chain !== 196) throw new Error("Switch your wallet to X Layer (chain ID 196).");
 
+      localStorage.removeItem(WALLET_DISCONNECT_STORAGE_KEY);
       publishWallet(provider, list[0], chain);
       provider.on?.("accountsChanged", (accounts: string[]) => {
         if (walletProviderRef.current !== provider) return;
