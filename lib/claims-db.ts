@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import {
   createPublicClient, defineChain, http, keccak256, parseEventLogs, stringToHex,
@@ -39,6 +39,18 @@ export async function ensureClaimsSchema(): Promise<void> {
         );
         CREATE INDEX IF NOT EXISTS suretag_wallet_challenges_expiry_idx
           ON suretag_wallet_challenges (expires_at);
+        CREATE TABLE IF NOT EXISTS suretag_wallet_sessions (
+          token_hash text PRIMARY KEY,
+          wallet_address text NOT NULL,
+          expires_at timestamptz NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          last_seen_at timestamptz NOT NULL DEFAULT now(),
+          revoked_at timestamptz
+        );
+        CREATE INDEX IF NOT EXISTS suretag_wallet_sessions_wallet_idx
+          ON suretag_wallet_sessions (lower(wallet_address), expires_at DESC);
+        CREATE INDEX IF NOT EXISTS suretag_wallet_sessions_expiry_idx
+          ON suretag_wallet_sessions (expires_at);
         CREATE TABLE IF NOT EXISTS suretag_claims (
           id text PRIMARY KEY,
           product_id text NOT NULL,
@@ -138,6 +150,62 @@ export function decryptComplaint(ciphertext: string, iv: string, authTag: string
 
 export function hashComplaint(text: string): Hex {
   return keccak256(stringToHex(text.trim()));
+}
+
+export const WALLET_SESSION_COOKIE = "suretag_session";
+export const WALLET_SESSION_MAX_AGE_SECONDS = 24 * 60 * 60;
+
+function hashWalletSessionToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function createWalletSession(address: string): Promise<{ token: string; expiresAt: Date }> {
+  await ensureClaimsSchema();
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + WALLET_SESSION_MAX_AGE_SECONDS * 1000);
+  await getDb().query(
+    `INSERT INTO suretag_wallet_sessions (token_hash, wallet_address, expires_at)
+     VALUES ($1, $2, $3)`,
+    [hashWalletSessionToken(token), address.toLowerCase(), expiresAt]
+  );
+  return { token, expiresAt };
+}
+
+export async function getWalletSessionAddress(token: string | undefined): Promise<string | null> {
+  if (!token || token.length < 32 || token.length > 256) return null;
+  await ensureClaimsSchema();
+  const result = await getDb().query(
+    `SELECT wallet_address
+       FROM suretag_wallet_sessions
+      WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
+      LIMIT 1`,
+    [hashWalletSessionToken(token)]
+  );
+  if (!result.rows.length) return null;
+  await getDb().query(
+    `UPDATE suretag_wallet_sessions SET last_seen_at = now()
+      WHERE token_hash = $1 AND revoked_at IS NULL`,
+    [hashWalletSessionToken(token)]
+  );
+  return String(result.rows[0].wallet_address).toLowerCase();
+}
+
+export async function revokeWalletSession(token: string | undefined): Promise<void> {
+  if (!token || token.length < 32 || token.length > 256) return;
+  await ensureClaimsSchema();
+  await getDb().query(
+    `UPDATE suretag_wallet_sessions SET revoked_at = now()
+      WHERE token_hash = $1 AND revoked_at IS NULL`,
+    [hashWalletSessionToken(token)]
+  );
+}
+
+export async function requireWalletSession(
+  request: { cookies: { get: (name: string) => { value: string } | undefined } },
+  address: string,
+): Promise<boolean> {
+  const sessionAddress = await getWalletSessionAddress(request.cookies.get(WALLET_SESSION_COOKIE)?.value);
+  return Boolean(sessionAddress && sessionAddress === address.toLowerCase());
 }
 
 export async function consumeWalletChallenge(input: {
