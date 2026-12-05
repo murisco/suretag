@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPublicClient, createWalletClient, custom, defineChain, hexToString, http, type Address, type Hex } from "viem";
 import { formatProductPrice, getCountryOption } from "@/lib/country-currency";
 import { getLegacyWalletName, loadWalletConnectProvider, normalizeWalletChainId, type Eip1193Provider, type InjectedWalletChoice } from "@/lib/evm-wallets";
+import { ensureWalletSession } from "@/lib/wallet-session-client";
 import {
   ArrowLeft, ArrowRight, BadgeCheck, CheckCircle2, Clock3, ExternalLink,
   Inbox, LoaderCircle, LockKeyhole, PackageCheck, RefreshCw, Search, ShieldCheck, Wallet,
@@ -157,29 +158,13 @@ type Claim = {
 const statuses: ClaimStatus[] = ["New", "Under review", "Approved", "Rejected"];
 const shortAddress = (address: string) => address ? address.slice(0, 7) + "…" + address.slice(-5) : "";
 
-async function signedRequest(address: Address, provider: Eip1193Provider | null, action: string, endpoint: string, extra: Record<string, unknown> = {}) {
-  if (!provider) throw new Error("Connect your wallet to access your private SureTag workspace.");
-  const wallet = createWalletClient({ chain: X_LAYER, transport: custom(provider as any) });
-  const chainId = await wallet.getChainId();
-  if (chainId !== 196) throw new Error("Switch your wallet to X Layer (chain ID 196).");
-  const challengeResponse = await fetch("/api/claims/challenge", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ address, action }),
-  });
-  const challenge = await challengeResponse.json();
-  if (!challengeResponse.ok) throw new Error(challenge.error || "Could not authorize this wallet.");
-  const signature = await wallet.signMessage({ account: address, message: challenge.message });
+async function signedRequest(address: Address, provider: Eip1193Provider | null, endpoint: string, extra: Record<string, unknown> = {}) {
+  await ensureWalletSession(provider, address);
   const response = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      address,
-      nonce: challenge.nonce,
-      message: challenge.message,
-      signature,
-      ...extra,
-    }),
+    credentials: "same-origin",
+    body: JSON.stringify({ address, ...extra }),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "The request could not be completed.");
@@ -503,6 +488,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
       }
       if (chain !== 196) throw new Error("Switch your wallet to X Layer (chain ID 196).");
 
+      await ensureWalletSession(provider, list[0] as Address);
       localStorage.removeItem(WALLET_DISCONNECT_STORAGE_KEY);
       publishWallet(provider, list[0], chain);
       provider.on?.("accountsChanged", (accounts: string[]) => {
@@ -530,7 +516,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     if (!address) { setClaims([]); setSelectedId(null); return; }
     setLoading(true); setError(""); setNotice("");
     try {
-      const result = await signedRequest(address, walletProvider, "seller-inbox", "/api/claims/inbox");
+      const result = await signedRequest(address, walletProvider, "/api/claims/inbox");
       setClaims(result.claims as Claim[]);
       setSelectedId(current => current && result.claims.some((claim: Claim) => claim.id === current) ? current : (result.claims[0]?.id || null));
     } catch (e) {
@@ -546,7 +532,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     setOwnedProductsLoading(true);
     setOwnedProductsError("");
     try {
-      const result = await signedRequest(address, walletProvider, "buyer-products", "/api/products/owned");
+      const result = await signedRequest(address, walletProvider, "/api/products/owned");
       const rows = Array.isArray(result.products) ? result.products : [];
       const products = rows
         .filter((row: any) => String(row.ownerAddress || "").toLowerCase() === address.toLowerCase())
@@ -577,7 +563,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     setSubmittedClaimsLoading(true);
     setSubmittedClaimsError("");
     try {
-      const result = await signedRequest(address, walletProvider, "buyer-claims", "/api/claims/mine");
+      const result = await signedRequest(address, walletProvider, "/api/claims/mine");
       setSubmittedClaims((Array.isArray(result.claims) ? result.claims : []) as Claim[]);
       setSubmittedClaimsLoaded(true);
     } catch (e) {
@@ -733,7 +719,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
       publishProducts();
 
       try {
-        const metadataResult = await signedRequest(address, walletProvider, "seller-products", "/api/products/list");
+        const metadataResult = await signedRequest(address, walletProvider, "/api/products/list");
         const metadataRows = Array.isArray(metadataResult.products) ? metadataResult.products : [];
         for (const item of metadataRows) {
           const hash = String(item.productHash || "").toLowerCase();
@@ -943,7 +929,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     if (!address || updating) return;
     setUpdating(true); setError(""); setNotice("");
     try {
-      const result = await signedRequest(address, walletProvider, `seller-status:${claim.id}`, "/api/claims/status", {
+      const result = await signedRequest(address, walletProvider, "/api/claims/status", {
         claimId: claim.id, status,
       });
       setClaims(current => current.map(item => item.id === claim.id ? { ...item, status: result.status } : item));
