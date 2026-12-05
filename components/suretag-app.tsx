@@ -421,12 +421,12 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
       void syncInjectedWallet();
 
       injectedProvider.on?.("accountsChanged", (accounts: string[]) => {
-        if (walletManuallyDisconnectedRef.current) return;
+        if (walletManuallyDisconnectedRef.current || walletProviderRef.current !== injectedProvider) return;
         setWalletAddress((accounts?.[0] as Address) || null);
         if (!accounts?.[0]) setWalletChain(null);
       });
       injectedProvider.on?.("chainChanged", (chainValue: unknown) => {
-        if (!walletManuallyDisconnectedRef.current) {
+        if (!walletManuallyDisconnectedRef.current && walletProviderRef.current === injectedProvider) {
           setWalletChain(normalizeWalletChainId(chainValue));
         }
       });
@@ -449,17 +449,17 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
         walletConnectProviderRef.current = provider;
         setWalletConnectReady(true);
         provider.on?.("accountsChanged", (accounts: string[]) => {
-          if (walletManuallyDisconnectedRef.current) return;
+          if (walletManuallyDisconnectedRef.current || walletProviderRef.current !== provider) return;
           setWalletAddress((accounts?.[0] as Address) || null);
           if (!accounts?.[0]) setWalletChain(null);
         });
         provider.on?.("chainChanged", (chainValue: unknown) => {
-          if (!walletManuallyDisconnectedRef.current) {
+          if (!walletManuallyDisconnectedRef.current && walletProviderRef.current === provider) {
             setWalletChain(normalizeWalletChainId(chainValue));
           }
         });
         provider.on?.("disconnect", () => {
-          if (!walletManuallyDisconnectedRef.current) {
+          if (!walletManuallyDisconnectedRef.current && walletProviderRef.current === provider) {
             setWalletAddress(null);
             setWalletChain(null);
             setWalletProviderName("");
@@ -642,12 +642,12 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
       // Keep the chosen provider for every later signature and transaction.
       walletProviderRef.current = provider;
       provider.on?.("accountsChanged", (accounts: string[]) => {
-        if (walletManuallyDisconnectedRef.current) return;
+        if (walletManuallyDisconnectedRef.current || walletProviderRef.current !== provider) return;
         setWalletAddress((accounts?.[0] as Address) || null);
         if (!accounts?.[0]) setWalletChain(null);
       });
       provider.on?.("chainChanged", (chainValue: unknown) => {
-        if (!walletManuallyDisconnectedRef.current) {
+        if (!walletManuallyDisconnectedRef.current && walletProviderRef.current === provider) {
           setWalletChain(normalizeWalletChainId(chainValue));
         }
       });
