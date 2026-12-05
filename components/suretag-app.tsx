@@ -7,11 +7,12 @@ import {
   hexToString, isAddress, keccak256, stringToHex, toHex, type Address, type Hex
 } from "viem";
 import {
-  createOkxEip1193Provider,
-  getOkxSessionAddress,
-  loadOkxConnectUi,
+  getLegacyWalletName,
+  loadWalletConnectProvider,
   normalizeWalletChainId,
-} from "@/lib/okx-connect";
+  type Eip1193Provider,
+  type InjectedWalletChoice,
+} from "@/lib/evm-wallets";
 import { COUNTRY_OPTIONS, formatProductPrice, getBrowserCountryCode, getCountryOption } from "@/lib/country-currency";
 import {
   ArrowDownRight, ArrowRight, BadgeCheck, Box, Check, CheckCircle2,
@@ -22,11 +23,7 @@ import {
 
 declare global {
   interface Window {
-    ethereum?: {
-      request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
-      on?: (event: string, listener: (...args: any[]) => void) => void;
-      removeListener?: (event: string, listener: (...args: any[]) => void) => void;
-    };
+    ethereum?: Eip1193Provider;
   }
 }
 
@@ -42,6 +39,7 @@ const PROCESSOR = "0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF" as Address;
 const PROCESSOR_LINK = "https://www.okx.com/web3/explorer/xlayer/address/0xB04EB79D1A5EECaabAAfF7B77d7c27578EE693FF";
 const REGISTRY_ADDRESS = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
 const WALLET_DISCONNECT_STORAGE_KEY = "suretag-wallet-disconnected";
+const WALLETCONNECT_PROJECT_ID = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "";
 
 const TAPEOUT_ABI = [{
   type: "function", name: "eval", stateMutability: "view",
@@ -233,10 +231,13 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
   const [walletChain, setWalletChain] = useState<number | null>(null);
   const [walletConnectPromptOpen, setWalletConnectPromptOpen] = useState(false);
   const [walletConnecting, setWalletConnecting] = useState(false);
+  const [walletProviderName, setWalletProviderName] = useState("");
+  const [availableWallets, setAvailableWallets] = useState<InjectedWalletChoice[]>([]);
+  const [walletConnectReady, setWalletConnectReady] = useState(false);
   const walletManuallyDisconnectedRef = useRef(false);
-  const walletProviderRef = useRef<any>(null);
-  const walletProviderKindRef = useRef<"injected" | "okx" | null>(null);
-  const okxConnectUiRef = useRef<any>(null);
+  const walletProviderRef = useRef<Eip1193Provider | any>(null);
+  const walletProviderKindRef = useRef<"injected" | "walletconnect" | null>(null);
+  const walletConnectProviderRef = useRef<any>(null);
   const [circuit, setCircuit] = useState<CircuitCheck | null>(null);
   const [circuitLoading, setCircuitLoading] = useState(true);
   const [notice, setNotice] = useState("");
@@ -353,105 +354,151 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     const productFromLink = new URLSearchParams(window.location.search).get("product");
     if (productFromLink) setLookupValue(productFromLink.toUpperCase());
 
-    // Restore an injected wallet or an existing OKX App Wallet session.
+    // Discover injected EVM wallets using EIP-6963, with the legacy
+    // window.ethereum provider kept as a compatibility fallback.
     let active = true;
-    const provider = window.ethereum as any;
+    const discovered = new Map<string, InjectedWalletChoice>();
     walletManuallyDisconnectedRef.current =
       localStorage.getItem(WALLET_DISCONNECT_STORAGE_KEY) === "1";
 
-    const onAccountsChanged = (accounts: string[]) => {
-      if (walletManuallyDisconnectedRef.current) return;
-      setWalletAddress((accounts?.[0] as Address) || null);
-      if (!accounts?.[0]) setWalletChain(null);
+    const publishWallets = () => {
+      if (active) setAvailableWallets(Array.from(discovered.values()));
     };
-    const onChainChanged = (chainHex: string) => {
-      if (!walletManuallyDisconnectedRef.current) {
-        setWalletChain(normalizeWalletChainId(chainHex));
+
+    const addWallet = (info: { uuid?: string; name?: string; icon?: string; rdns?: string }, provider: Eip1193Provider) => {
+      if (!provider || typeof provider.request !== "function") return;
+      // Do not show the same provider twice when it announces itself through
+      // EIP-6963 and also occupies window.ethereum.
+      for (const [key, existing] of discovered.entries()) {
+        if (existing.provider === provider) discovered.delete(key);
+      }
+      const name = info.name || getLegacyWalletName(provider);
+      const uuid = info.uuid || info.rdns || name;
+      discovered.set(uuid, {
+        uuid,
+        name,
+        icon: info.icon,
+        rdns: info.rdns,
+        provider,
+      });
+      publishWallets();
+    };
+
+    const handleProviderAnnouncement = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        info?: { uuid?: string; name?: string; icon?: string; rdns?: string };
+        provider?: Eip1193Provider;
+      }>).detail;
+      if (detail?.provider) {
+        addWallet(detail.info || {}, detail.provider);
       }
     };
 
-    if (provider) {
-      walletProviderRef.current = provider;
-      walletProviderKindRef.current = "injected";
+    window.addEventListener("eip6963:announceProvider", handleProviderAnnouncement);
+    window.dispatchEvent(new Event("eip6963:requestProvider"));
 
-      const syncWallet = async () => {
+    const injectedProvider = window.ethereum;
+    if (injectedProvider) {
+      addWallet({
+        uuid: "legacy-window-ethereum",
+        name: getLegacyWalletName(injectedProvider),
+      }, injectedProvider);
+
+      const syncInjectedWallet = async () => {
         if (walletManuallyDisconnectedRef.current) return;
         try {
-          const [accounts, chainHex] = await Promise.all([
-            provider.request({ method: "eth_accounts" }),
-            provider.request({ method: "eth_chainId" })
+          const [accounts, chainValue] = await Promise.all([
+            injectedProvider.request({ method: "eth_accounts" }),
+            injectedProvider.request({ method: "eth_chainId" }),
           ]);
           if (!active || walletManuallyDisconnectedRef.current) return;
           const accountList = Array.isArray(accounts) ? accounts as string[] : [];
-          setWalletAddress((accountList[0] as Address) || null);
-          setWalletChain(normalizeWalletChainId(chainHex));
-        } catch {
-          if (active && !walletManuallyDisconnectedRef.current) {
-            setWalletAddress(null);
-            setWalletChain(null);
+          if (accountList[0]) {
+            walletProviderRef.current = injectedProvider;
+            walletProviderKindRef.current = "injected";
+            setWalletProviderName(getLegacyWalletName(injectedProvider));
+            setWalletAddress(accountList[0] as Address);
+            setWalletChain(normalizeWalletChainId(chainValue));
           }
+        } catch {
+          // No existing injected-wallet permission; the user can choose a wallet.
         }
       };
-      void syncWallet();
+      void syncInjectedWallet();
 
-      provider?.on?.("accountsChanged", onAccountsChanged);
-      provider?.on?.("chainChanged", onChainChanged);
-      return () => {
-        active = false;
-        provider?.removeListener?.("accountsChanged", onAccountsChanged);
-        provider?.removeListener?.("chainChanged", onChainChanged);
-      };
+      injectedProvider.on?.("accountsChanged", (accounts: string[]) => {
+        if (walletManuallyDisconnectedRef.current) return;
+        setWalletAddress((accounts?.[0] as Address) || null);
+        if (!accounts?.[0]) setWalletChain(null);
+      });
+      injectedProvider.on?.("chainChanged", (chainValue: unknown) => {
+        if (!walletManuallyDisconnectedRef.current) {
+          setWalletChain(normalizeWalletChainId(chainValue));
+        }
+      });
     }
 
-    // Prepare OKX Connect before the user taps the connect button. On iOS,
-    // the actual openModal call must happen directly inside a user gesture.
-    void loadOkxConnectUi().then(async (ui) => {
-      if (!active) return;
-      okxConnectUiRef.current = ui;
+    // Prepare WalletConnect before the user taps its option. The connection
+    // modal itself still opens from the user's tap, allowing mobile app links.
+    if (WALLETCONNECT_PROJECT_ID) {
+      void loadWalletConnectProvider(
+        WALLETCONNECT_PROJECT_ID,
+        {
+          name: "SureTag",
+          description: "Connect an EVM wallet to manage product warranties on X Layer.",
+          url: window.location.origin,
+          icons: [window.location.origin + "/suretag-icon.svg"],
+        },
+        X_LAYER.rpcUrls.default.http[0],
+      ).then(async (provider) => {
+        if (!active) return;
+        walletConnectProviderRef.current = provider;
+        setWalletConnectReady(true);
+        provider.on("accountsChanged", (accounts: string[]) => {
+          if (walletManuallyDisconnectedRef.current) return;
+          setWalletAddress((accounts?.[0] as Address) || null);
+          if (!accounts?.[0]) setWalletChain(null);
+        });
+        provider.on("chainChanged", (chainValue: unknown) => {
+          if (!walletManuallyDisconnectedRef.current) {
+            setWalletChain(normalizeWalletChainId(chainValue));
+          }
+        });
+        provider.on("disconnect", () => {
+          if (!walletManuallyDisconnectedRef.current) {
+            setWalletAddress(null);
+            setWalletChain(null);
+            setWalletProviderName("");
+          }
+        });
 
-      const okxProvider = createOkxEip1193Provider(ui);
-      ui.on?.("session_update", (session: any) => {
-        if (!active || walletManuallyDisconnectedRef.current) return;
-        const address = getOkxSessionAddress(session);
-        if (address) {
-          walletProviderRef.current = okxProvider;
-          walletProviderKindRef.current = "okx";
-          setWalletAddress(address);
-          setWalletChain(196);
+        if (provider.session && !walletManuallyDisconnectedRef.current) {
+          try {
+            const [accounts, chainValue] = await Promise.all([
+              provider.request({ method: "eth_accounts" }),
+              provider.request({ method: "eth_chainId" }),
+            ]);
+            if (!active || walletManuallyDisconnectedRef.current) return;
+            const accountList = Array.isArray(accounts) ? accounts as string[] : [];
+            if (accountList[0]) {
+              walletProviderRef.current = provider as any;
+              walletProviderKindRef.current = "walletconnect";
+              setWalletProviderName("WalletConnect");
+              setWalletAddress(accountList[0] as Address);
+              setWalletChain(normalizeWalletChainId(chainValue));
+            }
+          } catch {
+            // An expired persisted WalletConnect session remains disconnected.
+          }
         }
+      }).catch(() => {
+        if (active) setWalletConnectReady(false);
       });
-      ui.on?.("session_delete", () => {
-        if (!active || walletManuallyDisconnectedRef.current) return;
-        walletProviderRef.current = null;
-        walletProviderKindRef.current = null;
-        setWalletAddress(null);
-        setWalletChain(null);
-      });
-
-      if (walletManuallyDisconnectedRef.current || !ui.connected()) return;
-      try {
-        const [accounts, chainValue] = await Promise.all([
-          okxProvider.request({ method: "eth_accounts" }),
-          okxProvider.request({ method: "eth_chainId" })
-        ]);
-        if (!active || walletManuallyDisconnectedRef.current) return;
-        const accountList = Array.isArray(accounts) ? accounts as string[] : [];
-        const address = (accountList[0] as Address | undefined) || getOkxSessionAddress(ui.session);
-        if (address && isAddress(address)) {
-          walletProviderRef.current = okxProvider;
-          walletProviderKindRef.current = "okx";
-          setWalletAddress(address);
-          setWalletChain(normalizeWalletChainId(chainValue) ?? 196);
-        }
-      } catch {
-        // A missing or expired OKX session simply leaves the app disconnected.
-      }
-    }).catch(() => {
-      // Keep the app usable; the user can still use an injected wallet.
-    });
+    }
 
     return () => {
       active = false;
+      window.removeEventListener("eip6963:announceProvider", handleProviderAnnouncement);
     };
   }, [demoMode]);
 
@@ -538,7 +585,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     setWalletConnectPromptOpen(true);
   }
 
-  async function approveWalletConnection() {
+  async function approveWalletConnection(walletChoice: InjectedWalletChoice | "walletconnect") {
     if (walletConnecting) return;
 
     setWalletConnecting(true);
@@ -548,66 +595,78 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
       let provider: any;
       let accountList: string[] = [];
       let chainId: number | null = null;
+      let selectedWalletName = "";
 
-      const injectedProvider = window.ethereum as any;
-      if (injectedProvider) {
-        // Keep supporting injected wallets in wallet browsers and desktop extensions.
-        provider = injectedProvider;
+      if (walletChoice === "walletconnect") {
+        if (!WALLETCONNECT_PROJECT_ID) {
+          throw new Error("Mobile wallet connections need a WalletConnect Project ID. Create a free project at cloud.reown.com, then add its ID to Railway as NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID.");
+        }
+        provider = walletConnectProviderRef.current;
+        if (!provider) {
+          throw new Error("WalletConnect is still preparing. Refresh SureTag and try again.");
+        }
+        selectedWalletName = "WalletConnect";
+        // WalletConnect's modal offers OKX, MetaMask, Trust Wallet, Coinbase
+        // Wallet and other compatible EVM wallets, including mobile app links.
+        await provider.connect();
+        const accounts = await provider.request({ method: "eth_accounts" });
+        accountList = Array.isArray(accounts) ? accounts as string[] : [];
+        chainId = normalizeWalletChainId(await provider.request({ method: "eth_chainId" }));
+        walletProviderKindRef.current = "walletconnect";
+      } else {
+        provider = walletChoice.provider;
+        selectedWalletName = walletChoice.name;
         const accounts = await provider.request({ method: "eth_requestAccounts" });
         accountList = Array.isArray(accounts) ? accounts as string[] : [];
-        const chainValue = await provider.request({ method: "eth_chainId" });
-        chainId = normalizeWalletChainId(chainValue);
+        chainId = normalizeWalletChainId(await provider.request({ method: "eth_chainId" }));
         walletProviderKindRef.current = "injected";
-      } else {
-        // The OKX SDK is initialized before this button is tapped so that
-        // iOS can open the OKX app directly from the user's click.
-        const ui = okxConnectUiRef.current;
-        if (!ui) {
-          throw new Error("OKX Wallet is still preparing. Refresh SureTag and try connecting again.");
-        }
-
-        const session = await ui.openModal({
-          namespaces: {
-            eip155: {
-              chains: ["eip155:196"],
-              defaultChain: "196",
-              rpcMap: {
-                "196": X_LAYER.rpcUrls.default.http[0],
-              },
-            },
-          },
-        });
-
-        provider = createOkxEip1193Provider(ui);
-        const accounts = await provider.request({ method: "eth_accounts" }).catch(() => []);
-        accountList = Array.isArray(accounts) ? accounts as string[] : [];
-        if (!accountList[0]) {
-          const sessionAddress = getOkxSessionAddress(session) || getOkxSessionAddress(ui.session);
-          if (sessionAddress) accountList = [sessionAddress];
-        }
-        const chainValue = await provider.request({ method: "eth_chainId" });
-        chainId = normalizeWalletChainId(chainValue) ?? 196;
-        walletProviderKindRef.current = "okx";
       }
 
       if (!accountList[0]) throw new Error("The wallet did not return an approved account.");
 
       if (chainId !== 196) {
-        await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
+        try {
+          await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
+        } catch (switchError) {
+          const walletError = switchError as { code?: number };
+          if (walletError.code !== 4902) throw switchError;
+          await provider.request({
+            method: "wallet_addEthereumChain",
+            params: [{
+              chainId: "0xc4",
+              chainName: "X Layer",
+              nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 },
+              rpcUrls: [X_LAYER.rpcUrls.default.http[0]],
+              blockExplorerUrls: ["https://www.okx.com/web3/explorer/xlayer"],
+            }],
+          });
+        }
         chainId = normalizeWalletChainId(await provider.request({ method: "eth_chainId" }));
       }
       if (chainId !== 196) throw new Error("Switch your wallet to X Layer mainnet (chain ID 196) first.");
 
+      // Keep the chosen provider for every later signature and transaction.
       walletProviderRef.current = provider;
+      provider.on?.("accountsChanged", (accounts: string[]) => {
+        if (walletManuallyDisconnectedRef.current) return;
+        setWalletAddress((accounts?.[0] as Address) || null);
+        if (!accounts?.[0]) setWalletChain(null);
+      });
+      provider.on?.("chainChanged", (chainValue: unknown) => {
+        if (!walletManuallyDisconnectedRef.current) {
+          setWalletChain(normalizeWalletChainId(chainValue));
+        }
+      });
       walletManuallyDisconnectedRef.current = false;
       localStorage.removeItem(WALLET_DISCONNECT_STORAGE_KEY);
       setWalletMenuOpen(false);
+      setWalletProviderName(selectedWalletName);
       setWalletAddress(accountList[0] as Address);
       setWalletChain(chainId);
-      setNotice("Wallet connection approved. Connected to X Layer.");
+      setNotice("Wallet connected to X Layer.");
     } catch (e) {
       const walletError = e as { code?: number; message?: string };
-      setError(walletError?.code === 4001 || walletError?.code === 300
+      setError(walletError?.code === 4001
         ? "Wallet connection was not approved. You can try again when ready."
         : e instanceof Error ? e.message : "Wallet connection could not be completed.");
     } finally {
@@ -626,21 +685,21 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
     setMenuOpen(false);
     setError("");
 
-    if (walletProviderKindRef.current === "okx") {
-      try {
-        await okxConnectUiRef.current?.disconnect?.();
-      } catch {
-        // The local SureTag session is still cleared if the wallet is unavailable.
-      }
-      walletProviderRef.current = null;
-      walletProviderKindRef.current = null;
-      setNotice("Disconnected from SureTag and closed the OKX Wallet session.");
-      return;
-    }
-
     const provider = walletProviderRef.current || window.ethereum as any;
+    const providerKind = walletProviderKindRef.current;
     walletProviderRef.current = null;
     walletProviderKindRef.current = null;
+    setWalletProviderName("");
+
+    if (providerKind === "walletconnect" && provider) {
+      try {
+        await provider.disconnect();
+      } catch {
+        // Clear SureTag's local session even if the remote session is unavailable.
+      }
+      setNotice("Disconnected from SureTag.");
+      return;
+    }
 
     let permissionRevoked = false;
     let walletAccessStillGranted = false;
@@ -678,7 +737,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
 
   async function getWalletClient() {
     const provider = walletProviderRef.current || window.ethereum as any;
-    if (!provider) throw new Error("Connect your OKX Wallet first.");
+    if (!provider) throw new Error("Connect an EVM wallet first.");
     const wallet = createWalletClient({ chain: X_LAYER, transport: custom(provider) });
     const addresses = await wallet.requestAddresses();
     let chainId = await wallet.getChainId();
@@ -1398,7 +1457,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
             </button>
             {walletMenuOpen && <div className="absolute right-0 top-full z-[90] mt-2 w-64 rounded-2xl border border-[#dfe9e2] bg-white p-3 shadow-[0_18px_50px_rgba(12,50,30,0.16)]">
               <div className="px-2 py-1">
-                <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#829187]">Connected wallet</div>
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#829187]">Connected wallet · {walletProviderName || "EVM wallet"}</div>
                 <div className="mono mt-1 break-all text-[11px] text-[#31513f]">{walletAddress}</div>
                 <div className="mt-1 text-[10px] text-[#829187]">{walletChain === 196 ? "X Layer mainnet" : walletChain ? "Switch to X Layer" : "Network not detected"}</div>
               </div>
@@ -1417,14 +1476,34 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
       {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href={demoMode ? "#my-products" : "/account"} onClick={()=>setMenuOpen(false)}>My SureTag</a>{demoMode ? <><a href="/demo/account" onClick={()=>setMenuOpen(false)} className="font-extrabold text-[#8a651f]">Seller inbox</a><a href="/" onClick={()=>setMenuOpen(false)} className="font-extrabold text-[#176a45]">Return to live website</a></> : <a href="/demo" onClick={()=>setMenuOpen(false)} className="font-extrabold text-[#176a45]">Try wallet-free demo</a>}{demoMode ? <span className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-700">Demo mode · No wallet</span> : <button onClick={() => walletAddress ? setWalletMenuOpen(open => !open) : void connectWallet()} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}{walletAddress && <ChevronDown size={13}/>}</button>}{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}{walletAddress && walletMenuOpen && <div className="rounded-xl border border-[#dfe9e2] bg-white p-3"><div className="mono break-all text-[10px] text-[#718078]">{walletAddress}</div><button type="button" onClick={disconnectWallet} className="mt-3 w-full rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d]">Disconnect wallet</button></div>}</div></div>}
 
       {!demoMode && walletConnectPromptOpen && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[#071b12]/60 px-4 py-6 backdrop-blur-sm">
-        <div role="dialog" aria-modal="true" aria-labelledby="wallet-connect-title" className="w-full max-w-md rounded-[26px] border border-[#e2ece5] bg-white p-6 shadow-[0_24px_80px_rgba(0,0,0,0.24)]">
+        <div role="dialog" aria-modal="true" aria-labelledby="wallet-connect-title" className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-[26px] border border-[#e2ece5] bg-white p-6 shadow-[0_24px_80px_rgba(0,0,0,0.24)]">
           <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e8f6ed] text-[#167548]"><Wallet size={22}/></div>
-          <h2 id="wallet-connect-title" className="text-xl font-extrabold text-[#142c22]">Connect your OKX Wallet</h2>
-          <p className="mt-3 text-sm leading-6 text-[#62756b]">You can connect from Safari or Chrome. SureTag will open the OKX Wallet app so you can approve the connection and return to this browser.</p>
-          <p className="mt-2 text-sm leading-6 text-[#62756b]">This only shares your public wallet address and network. Every signature and transaction still requires a separate approval in your wallet.</p>
-          <div className="mt-6 flex gap-3">
-            <button type="button" disabled={walletConnecting} onClick={() => setWalletConnectPromptOpen(false)} className="btn-secondary flex-1 justify-center disabled:cursor-not-allowed disabled:opacity-60">Cancel</button>
-            <button type="button" disabled={walletConnecting} onClick={approveWalletConnection} className="btn-primary flex-1 justify-center disabled:cursor-wait disabled:opacity-60">{walletConnecting ? "Opening OKX Wallet…" : "Continue to OKX Wallet"}</button>
+          <h2 id="wallet-connect-title" className="text-xl font-extrabold text-[#142c22]">Choose an EVM wallet</h2>
+          <p className="mt-2 text-sm leading-6 text-[#62756b]">Connect OKX Wallet, MetaMask, Coinbase Wallet, Trust Wallet or another compatible EVM wallet. SureTag only reads your public address; every signature and transaction needs your approval.</p>
+
+          {availableWallets.length > 0 && <div className="mt-5 space-y-2">
+            <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#829187]">Wallets available in this browser</div>
+            {availableWallets.map(wallet => <button key={wallet.uuid} type="button" disabled={walletConnecting} onClick={() => void approveWalletConnection(wallet)} className="flex w-full items-center gap-3 rounded-xl border border-[#e2eae4] px-3 py-3 text-left hover:border-[#9bc8aa] hover:bg-[#f7fbf8] disabled:opacity-60">
+              {wallet.icon ? <img src={wallet.icon} alt="" className="h-9 w-9 rounded-lg object-contain" /> : <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#edf5ef] text-[#176a45]"><Wallet size={18}/></span>}
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-[#244333]">{wallet.name}</span><span className="block text-[10px] text-[#829187]">Browser wallet</span></span>
+              <ArrowRight size={16} className="text-[#688074]"/>
+            </button>)}
+          </div>}
+
+          <div className="mt-4 rounded-2xl border border-[#dce9e0] p-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#eaf3ff] text-[#2867ac]"><Link2 size={18}/></span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-[#244333]">WalletConnect</span><span className="block text-[10px] leading-4 text-[#829187]">Connect mobile wallet apps, including OKX, MetaMask, Trust Wallet and Coinbase Wallet</span></span>
+            </div>
+            <button type="button" disabled={walletConnecting || !walletConnectReady} onClick={() => void approveWalletConnection("walletconnect")} className="btn-primary mt-3 w-full justify-center disabled:cursor-not-allowed disabled:opacity-50">
+              {walletConnecting ? "Waiting for wallet…" : walletConnectReady ? "Connect with WalletConnect" : "WalletConnect unavailable"}
+            </button>
+            {!WALLETCONNECT_PROJECT_ID && <p className="mt-2 text-[10px] leading-4 text-[#8c7560]">Mobile app connections need a free WalletConnect Project ID. It has not been added to SureTag's Railway settings yet.</p>}
+          </div>
+
+          {availableWallets.length === 0 && <p className="mt-4 text-xs leading-5 text-[#829187]">No wallet is injected into this browser. Use WalletConnect to open a supported wallet app from Safari or Chrome.</p>}
+          <div className="mt-5 flex justify-end">
+            <button type="button" disabled={walletConnecting} onClick={() => setWalletConnectPromptOpen(false)} className="btn-secondary justify-center disabled:opacity-60">Cancel</button>
           </div>
         </div>
       </div>}
