@@ -48,6 +48,10 @@ type ProofResponse = {
   circuit: { both: string; onlyExists: string; healthy: boolean };
   product?: Product;
   products?: Product[];
+  page?: number;
+  pageSize?: number;
+  totalRecords?: number;
+  totalPages?: number;
   note?: string;
   error?: string;
 };
@@ -62,11 +66,13 @@ export default function ProofPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const load = useCallback(async (id?: string) => {
+  const load = useCallback(async (id?: string, requestedPage = 1) => {
     setBusy(true);
     setError("");
     try {
-      const suffix = id ? "?productId=" + encodeURIComponent(id.trim()) : "";
+      const suffix = id
+        ? "?productId=" + encodeURIComponent(id.trim())
+        : "?page=" + encodeURIComponent(String(requestedPage));
       const response = await fetch("/api/public-proof" + suffix, { cache: "no-store" });
       const result = await response.json() as ProofResponse;
       if (!response.ok) throw new Error(result.error || "Could not load X Layer proof.");
@@ -87,6 +93,12 @@ export default function ProofPage() {
   }
 
   const products = data?.product ? [data.product] : data?.products || [];
+  const currentPage = data?.page ?? 1;
+  const pageSize = data?.pageSize ?? 5;
+  const totalRecords = data?.product ? 1 : (data?.totalRecords ?? products.length);
+  const totalPages = data?.totalPages ?? 1;
+  const firstRecord = totalRecords ? (currentPage - 1) * pageSize + 1 : 0;
+  const lastRecord = Math.min(currentPage * pageSize, totalRecords);
 
   return (
     <main className="min-h-screen bg-[#f7faf7] text-[#173327]">
@@ -130,7 +142,7 @@ export default function ProofPage() {
               <h2 className="text-xl font-extrabold">Check a warranty on-chain</h2>
               <p className="mt-1 text-sm text-[#77877d]">Enter a SureTag ID from a product record.</p>
             </div>
-            <button onClick={() => void load()} disabled={busy} className="inline-flex items-center gap-2 rounded-xl border border-[#dbe9df] px-3 py-2 text-xs font-bold text-[#316c4d] disabled:opacity-50"><RefreshCw size={14}/> Refresh recent records</button>
+            <button onClick={() => void load(undefined, data?.page ?? 1)} disabled={busy} className="inline-flex items-center gap-2 rounded-xl border border-[#dbe9df] px-3 py-2 text-xs font-bold text-[#316c4d] disabled:opacity-50"><RefreshCw size={14}/> Refresh recent records</button>
           </div>
           <form onSubmit={submit} className="mt-5 flex flex-col gap-3 sm:flex-row">
             <input value={productId} onChange={e => setProductId(e.target.value.toUpperCase())} placeholder="STG-XXXXXXXXXX" className="min-w-0 flex-1 rounded-xl border border-[#d9e5dc] px-4 py-3 text-sm outline-none focus:border-[#299563]" />
@@ -143,9 +155,17 @@ export default function ProofPage() {
         <div className="mt-7 flex items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-extrabold">{data?.product ? "Warranty result" : "Recent on-chain registrations"}</h2>
-            <p className="mt-1 text-sm text-[#77877d]">These are registry records read from the live contract, not sample or browser-local data.</p>
+            <p className="mt-1 text-sm text-[#77877d]">
+              {data?.product
+                ? "This warranty was checked against the live X Layer registry."
+                : totalRecords
+                  ? `Showing verified registrations ${firstRecord}–${lastRecord} of ${totalRecords}. Browse the pages to inspect the full indexed history.`
+                  : "No verified registrations are currently indexed."}
+            </p>
           </div>
-          <span className="rounded-full bg-[#e5f4eb] px-3 py-1 text-[11px] font-bold text-[#1b754a]">{products.length} record{products.length === 1 ? "" : "s"}</span>
+          <span className="rounded-full bg-[#e5f4eb] px-3 py-1 text-[11px] font-bold text-[#1b754a]">
+            {data?.product ? "1 matching record" : `${totalRecords} verified records`}
+          </span>
         </div>
 
         <div className="mt-4 space-y-4">
@@ -188,6 +208,30 @@ export default function ProofPage() {
           ))}
           {!busy && !error && products.length === 0 && <div className="rounded-2xl border border-dashed border-[#ccdcd1] bg-white p-8 text-center text-sm text-[#73857a]">No recent warranty registrations were found in the latest block window. Enter a known SureTag product ID above to inspect an older record.</div>}
         </div>
+
+        {!data?.product && totalPages > 1 && (
+          <nav aria-label="On-chain proof pages" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#dfeae2] bg-white p-4">
+            <button
+              type="button"
+              onClick={() => void load(undefined, currentPage - 1)}
+              disabled={busy || currentPage <= 1}
+              className="rounded-xl border border-[#dbe9df] px-4 py-2 text-sm font-bold text-[#316c4d] disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span className="text-sm font-semibold text-[#667a6e]">
+              Page {currentPage} of {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => void load(undefined, currentPage + 1)}
+              disabled={busy || currentPage >= totalPages}
+              className="rounded-xl bg-[#126b45] px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
+            >
+              Next
+            </button>
+          </nav>
+        )}
 
         <div className="mt-8 rounded-2xl bg-[#102b21] p-5 text-sm leading-6 text-emerald-50/80">
           <div className="flex items-center gap-2 font-bold text-white"><ShieldCheck size={16}/> What this proof does and does not show</div>

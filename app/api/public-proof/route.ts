@@ -155,20 +155,29 @@ async function getIndexedProductByHash(hash: string) {
   }
 }
 
-async function getRecentIndexedProducts() {
-  try {
-    const result = await getDb().query(
+const PUBLIC_PROOF_PAGE_SIZE = 5;
+
+async function getRecentIndexedProducts(page: number) {
+  const offset = (page - 1) * PUBLIC_PROOF_PAGE_SIZE;
+  const [countResult, result] = await Promise.all([
+    getDb().query(
+      `SELECT COUNT(*)::text AS total
+         FROM suretag_products
+        WHERE onchain_verified = true`,
+    ),
+    getDb().query(
       `SELECT product_hash, product_id
          FROM suretag_products
         WHERE onchain_verified = true
-        ORDER BY created_at DESC
-        LIMIT 5`,
-    );
-    return result.rows as Array<{ product_hash: string; product_id: string }>;
-  } catch (error) {
-    console.warn("SureTag public proof: recent product index unavailable", error);
-    return [];
-  }
+        ORDER BY created_at DESC, product_hash DESC
+        LIMIT $1 OFFSET $2`,
+      [PUBLIC_PROOF_PAGE_SIZE, offset],
+    ),
+  ]);
+  return {
+    rows: result.rows as Array<{ product_hash: string; product_id: string }>,
+    totalRecords: Number(countResult.rows[0]?.total || 0),
+  };
 }
 
 async function getClaimTransactionIndex(productHash: string) {
@@ -293,6 +302,10 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const requested = url.searchParams.get("productId")?.trim().toUpperCase();
+    const pageValue = Number(url.searchParams.get("page") || "1");
+    if (!Number.isSafeInteger(pageValue) || pageValue < 1 || pageValue > 1_000_000) {
+      return NextResponse.json({ error: "Invalid proof page." }, { status: 400 });
+    }
     const circuit = await readCircuitHealth();
 
     if (requested) {
@@ -322,10 +335,11 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "No matching warranty was found in the live X Layer registry." }, { status: 404 });
     }
 
-    const indexedRows = await getRecentIndexedProducts();
+    const { rows: indexedRows, totalRecords } = await getRecentIndexedProducts(pageValue);
     const products = (await Promise.all(indexedRows.map(row =>
       loadProduct(row.product_id, row.product_hash as Hex),
     ))).filter((product): product is NonNullable<typeof product> => product !== null);
+    const totalPages = Math.ceil(totalRecords / PUBLIC_PROOF_PAGE_SIZE);
 
     return NextResponse.json({
       network: "X Layer mainnet",
@@ -335,9 +349,13 @@ export async function GET(request: Request) {
       circuitId: 1,
       circuit,
       products,
-      note: products.length
-        ? "Showing recent products from SureTag’s verified index, with warranty facts and claim outcomes rechecked against the live X Layer registry. Transaction links are read from the application index."
-        : "No recent verified product records are currently available in the SureTag index. Search by a SureTag product ID to inspect its current on-chain warranty state.",
+      page: pageValue,
+      pageSize: PUBLIC_PROOF_PAGE_SIZE,
+      totalRecords,
+      totalPages,
+      note: totalRecords
+        ? "Showing a page of SureTag’s verified product index. Every displayed warranty and claim result is rechecked against the live X Layer registry. Transaction links are read from the application index."
+        : "No verified product records are currently available in the SureTag index. Search by a SureTag product ID to inspect its current on-chain warranty state.",
     }, { headers: { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not read X Layer proof data.";
