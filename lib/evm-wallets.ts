@@ -1,11 +1,7 @@
 export interface Eip1193Provider {
-  request: (args: { method: string; params?: readonly unknown[] | object }) => Promise<unknown>;
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
   on?: (event: string, listener: (...args: any[]) => void) => void;
   removeListener?: (event: string, listener: (...args: any[]) => void) => void;
-  isMetaMask?: boolean;
-  isOkxWallet?: boolean;
-  isCoinbaseWallet?: boolean;
-  isTrust?: boolean;
 }
 
 export interface InjectedWalletChoice {
@@ -35,10 +31,16 @@ export function normalizeWalletChainId(value: unknown): number | null {
 }
 
 export function getLegacyWalletName(provider: Eip1193Provider): string {
-  if (provider.isOkxWallet) return "OKX Wallet";
-  if (provider.isMetaMask) return "MetaMask";
-  if (provider.isCoinbaseWallet) return "Coinbase Wallet";
-  if (provider.isTrust) return "Trust Wallet";
+  const wallet = provider as Eip1193Provider & {
+    isOkxWallet?: boolean;
+    isMetaMask?: boolean;
+    isCoinbaseWallet?: boolean;
+    isTrust?: boolean;
+  };
+  if (wallet.isOkxWallet) return "OKX Wallet";
+  if (wallet.isMetaMask) return "MetaMask";
+  if (wallet.isCoinbaseWallet) return "Coinbase Wallet";
+  if (wallet.isTrust) return "Trust Wallet";
   return "Browser wallet";
 }
 
