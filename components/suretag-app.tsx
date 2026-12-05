@@ -224,6 +224,8 @@ export default function SureTagApp() {
   const registryConfigured = Boolean(REGISTRY_ADDRESS && isAddress(REGISTRY_ADDRESS));
   const [walletAddress, setWalletAddress] = useState<Address | null>(null);
   const [walletChain, setWalletChain] = useState<number | null>(null);
+  const [walletConnectPromptOpen, setWalletConnectPromptOpen] = useState(false);
+  const [walletConnecting, setWalletConnecting] = useState(false);
   const walletManuallyDisconnectedRef = useRef(false);
   const [circuit, setCircuit] = useState<CircuitCheck | null>(null);
   const [circuitLoading, setCircuitLoading] = useState(true);
@@ -392,34 +394,65 @@ export default function SureTagApp() {
     }
   }
 
-  async function connectWallet() {
-    setError(""); setNotice("");
+  function connectWallet() {
+    setError("");
+    setNotice("");
     if (!window.ethereum) {
       setError("No EVM wallet detected. Open SureTag in an OKX Wallet or MetaMask browser, or install a wallet extension.");
       return;
     }
+    setMenuOpen(false);
+    setWalletConnectPromptOpen(true);
+  }
+
+  async function approveWalletConnection() {
+    if (walletConnecting) return;
+    const provider = window.ethereum;
+    if (!provider) {
+      setWalletConnectPromptOpen(false);
+      setError("No EVM wallet detected. Open SureTag in an OKX Wallet or MetaMask browser, or install a wallet extension.");
+      return;
+    }
+
+    setWalletConnecting(true);
+    setError("");
+    setNotice("");
     try {
-      const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum as any) });
-      const addresses = await wallet.requestAddresses();
-      let chainId = await wallet.getChainId();
+      // Request account permission directly from the wallet. This runs only
+      // after the user approves SureTag's connection confirmation.
+      const accounts = await provider.request({ method: "eth_requestAccounts" });
+      const accountList = Array.isArray(accounts) ? accounts as string[] : [];
+      if (!accountList[0]) throw new Error("The wallet did not return an approved account.");
+
+      let chainHex = await provider.request({ method: "eth_chainId" });
+      let chainId = typeof chainHex === "string" ? Number.parseInt(chainHex, 16) : Number(chainHex);
       if (chainId !== 196) {
-        await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
-        chainId = await wallet.getChainId();
+        await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
+        chainHex = await provider.request({ method: "eth_chainId" });
+        chainId = typeof chainHex === "string" ? Number.parseInt(chainHex, 16) : Number(chainHex);
       }
+      if (chainId !== 196) throw new Error("Switch your wallet to X Layer mainnet (chain ID 196) first.");
+
       walletManuallyDisconnectedRef.current = false;
       localStorage.removeItem(WALLET_DISCONNECT_STORAGE_KEY);
       setWalletMenuOpen(false);
-      setWalletAddress(addresses[0] || null);
+      setWalletAddress(accountList[0] as Address);
       setWalletChain(chainId);
-      setNotice("Wallet connected to X Layer.");
+      setNotice("Wallet connection approved. Connected to X Layer.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Wallet connection was cancelled.");
+      const walletError = e as { code?: number; message?: string };
+      setError(walletError?.code === 4001
+        ? "Wallet connection was not approved. You can try again when ready."
+        : e instanceof Error ? e.message : "Wallet connection could not be completed.");
+    } finally {
+      setWalletConnectPromptOpen(false);
+      setWalletConnecting(false);
     }
   }
 
   async function disconnectWallet() {
-    // Close SureTag's session immediately. Some wallet providers also support
-    // permission revocation; when unavailable, the app-level disconnect still works.
+    // Clear SureTag's local session first, then verify whether the wallet also
+    // revoked this site's eth_accounts permission.
     walletManuallyDisconnectedRef.current = true;
     localStorage.setItem(WALLET_DISCONNECT_STORAGE_KEY, "1");
     setWalletAddress(null);
@@ -427,18 +460,38 @@ export default function SureTagApp() {
     setWalletMenuOpen(false);
     setMenuOpen(false);
     setError("");
-    setNotice("Wallet disconnected from SureTag.");
 
+    let permissionRevoked = false;
+    let walletAccessStillGranted = false;
     if (window.ethereum) {
       try {
         await window.ethereum.request({
           method: "wallet_revokePermissions",
           params: [{ eth_accounts: {} }],
         });
+        const remainingAccounts = await window.ethereum.request({ method: "eth_accounts" });
+        permissionRevoked = Array.isArray(remainingAccounts) && remainingAccounts.length === 0;
+        walletAccessStillGranted = Array.isArray(remainingAccounts) && remainingAccounts.length > 0;
       } catch {
-        // The provider may not implement permission revocation. SureTag's local
-        // session remains disconnected and can be reconnected from the page.
+        // Many injected wallets do not expose wallet_revokePermissions.
+        // Check the permission state instead of silently claiming it was revoked.
+        try {
+          const remainingAccounts = await window.ethereum.request({ method: "eth_accounts" });
+          walletAccessStillGranted = Array.isArray(remainingAccounts) && remainingAccounts.length > 0;
+          permissionRevoked = Array.isArray(remainingAccounts) && remainingAccounts.length === 0;
+        } catch {
+          walletAccessStillGranted = false;
+          permissionRevoked = false;
+        }
       }
+    }
+
+    if (permissionRevoked) {
+      setNotice("Disconnected from SureTag. Your wallet permission was revoked, so reconnecting should request approval again.");
+    } else if (walletAccessStillGranted) {
+      setNotice("Disconnected from SureTag on this device, but your wallet still remembers this site's approval. Remove SureTag from your wallet's connected sites to force a fresh wallet approval.");
+    } else {
+      setNotice("Disconnected from SureTag. The app session is cleared.");
     }
   }
 
@@ -1133,6 +1186,19 @@ export default function SureTagApp() {
         </button>
       </header>
       {menuOpen && <div className="container-shell pb-4 lg:hidden"><div className="panel grid gap-3 p-4 text-sm"><a href="#lookup" onClick={()=>setMenuOpen(false)}>Check a warranty</a><a href="#tapeout" onClick={()=>setMenuOpen(false)}>TapeOut layer</a><a href="#merchant" onClick={()=>setMenuOpen(false)}>For merchants</a><a href="/proof" onClick={()=>setMenuOpen(false)}>On-chain proof</a><a href="/account" onClick={()=>setMenuOpen(false)}>My SureTag</a><button onClick={() => walletAddress ? setWalletMenuOpen(open => !open) : void connectWallet()} className="btn-secondary"><Wallet size={15}/> {walletAddress ? shortAddress(walletAddress) : "Connect wallet"}{walletAddress && <ChevronDown size={13}/>}</button>{walletAddress && <span className="text-[11px] text-[#718078]">Connected{walletChain === 196 ? " · X Layer" : walletChain ? " · Switch to X Layer" : ""}</span>}{walletAddress && walletMenuOpen && <div className="rounded-xl border border-[#dfe9e2] bg-white p-3"><div className="mono break-all text-[10px] text-[#718078]">{walletAddress}</div><button type="button" onClick={disconnectWallet} className="mt-3 w-full rounded-xl border border-[#f0d9d5] bg-[#fff8f7] px-3 py-2.5 text-xs font-bold text-[#a3483d]">Disconnect wallet</button></div>}</div></div>}
+
+      {walletConnectPromptOpen && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[#071b12]/60 px-4 py-6 backdrop-blur-sm">
+        <div role="dialog" aria-modal="true" aria-labelledby="wallet-connect-title" className="w-full max-w-md rounded-[26px] border border-[#e2ece5] bg-white p-6 shadow-[0_24px_80px_rgba(0,0,0,0.24)]">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e8f6ed] text-[#167548]"><Wallet size={22}/></div>
+          <h2 id="wallet-connect-title" className="text-xl font-extrabold text-[#142c22]">Approve wallet connection</h2>
+          <p className="mt-3 text-sm leading-6 text-[#62756b]">Allow SureTag to view your public wallet address and the network you are using. Connecting does not authorize payments or let SureTag move your funds.</p>
+          <p className="mt-2 text-sm leading-6 text-[#62756b]">Every signature and on-chain transaction will still require a separate approval in your wallet.</p>
+          <div className="mt-6 flex gap-3">
+            <button type="button" disabled={walletConnecting} onClick={() => setWalletConnectPromptOpen(false)} className="btn-secondary flex-1 justify-center disabled:cursor-not-allowed disabled:opacity-60">Cancel</button>
+            <button type="button" disabled={walletConnecting} onClick={approveWalletConnection} className="btn-primary flex-1 justify-center disabled:cursor-wait disabled:opacity-60">{walletConnecting ? "Waiting for wallet…" : "Approve & connect"}</button>
+          </div>
+        </div>
+      </div>}
 
       <section className="container-shell pb-16 pt-10 md:pb-24 md:pt-16">
         <div className="grid items-center gap-10 lg:grid-cols-[1.02fr_.98fr]">
