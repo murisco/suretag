@@ -21,12 +21,6 @@ import {
   Sparkles, Store, Wallet, X, Zap
 } from "lucide-react";
 
-declare global {
-  interface Window {
-    ethereum?: Eip1193Provider;
-  }
-}
-
 const X_LAYER = defineChain({
   id: 196,
   name: "X Layer",
@@ -454,17 +448,17 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
         if (!active) return;
         walletConnectProviderRef.current = provider;
         setWalletConnectReady(true);
-        provider.on("accountsChanged", (accounts: string[]) => {
+        provider.on?.("accountsChanged", (accounts: string[]) => {
           if (walletManuallyDisconnectedRef.current) return;
           setWalletAddress((accounts?.[0] as Address) || null);
           if (!accounts?.[0]) setWalletChain(null);
         });
-        provider.on("chainChanged", (chainValue: unknown) => {
+        provider.on?.("chainChanged", (chainValue: unknown) => {
           if (!walletManuallyDisconnectedRef.current) {
             setWalletChain(normalizeWalletChainId(chainValue));
           }
         });
-        provider.on("disconnect", () => {
+        provider.on?.("disconnect", () => {
           if (!walletManuallyDisconnectedRef.current) {
             setWalletAddress(null);
             setWalletChain(null);
@@ -738,7 +732,7 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
   async function getWalletClient() {
     const provider = walletProviderRef.current || window.ethereum as any;
     if (!provider) throw new Error("Connect an EVM wallet first.");
-    const wallet = createWalletClient({ chain: X_LAYER, transport: custom(provider) });
+    const wallet = createWalletClient({ chain: X_LAYER, transport: custom(provider as any) });
     const addresses = await wallet.requestAddresses();
     let chainId = await wallet.getChainId();
     if (chainId !== 196) {
