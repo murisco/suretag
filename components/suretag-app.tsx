@@ -325,6 +325,12 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
       setWalletAddress(null);
       setWalletChain(null);
       runCircuitCheck();
+      if (new URLSearchParams(window.location.search).get("claim") === "evaluated") {
+        const inputMask = (sample.exists ? 1 : 0) | (sample.expiresAt >= Math.floor(Date.now()/1000) ? 2 : 0);
+        void publicClient.readContract({ address: PROCESSOR, abi: TAPEOUT_ABI, functionName: "eval", args: [1n, toHex(inputMask, { size: 1 })] })
+          .then(output => setClaimResult({ approved: output === "0x01", healthy: output === "0x00" || output === "0x01", inputMask, output, demo: true }))
+          .catch(() => setClaimResult({ approved: false, healthy: false, inputMask, output: "Unavailable", demo: true }));
+      }
       return;
     }
 
@@ -1195,11 +1201,34 @@ export default function SureTagApp({ demoMode = false }: { demoMode?: boolean })
           args: [1n, toHex(inputMask, { size: 1 })]
         });
         const healthy = output === "0x00" || output === "0x01";
-        setClaimResult({
-          approved: healthy && output === "0x01", healthy, inputMask, output,
-          demo: true
-        });
-        setNotice("TapeOut evaluated the demo claim, but no SureTag claim transaction was submitted.");
+        const approved = healthy && output === "0x01";
+        setClaimResult({ approved, healthy, inputMask, output, demo: true });
+        if (demoMode) {
+          const key = "suretag-demo-claims:workspace";
+          const previousRaw = localStorage.getItem(key);
+          const previous = previousRaw ? JSON.parse(previousRaw) : [];
+          const claim = {
+            id: "demo-" + Date.now(),
+            productId: record.serial,
+            productName: record.name,
+            brand: record.brand,
+            claimantAddress: String(record.owner),
+            ownerAddress: String(record.owner),
+            complaint: claimNote.trim(),
+            txHash: "",
+            evidenceHash,
+            onchainApproved: approved,
+            circuitHealthy: healthy,
+            inputMask,
+            circuitOutput: output,
+            submittedAt: new Date().toISOString(),
+            status: "New",
+          };
+          localStorage.setItem(key, JSON.stringify([claim, ...(Array.isArray(previous) ? previous : []).filter((item: any) => item.productId !== claim.productId)]));
+          setNotice("Demo claim evaluated and added to the local seller inbox. No SureTag claim transaction was submitted.");
+        } else {
+          setNotice("TapeOut evaluated the demo claim, but no SureTag claim transaction was submitted.");
+        }
       }
     } catch (e) {
       setClaimError(e instanceof Error ? e.message : "Could not evaluate the claim.");
