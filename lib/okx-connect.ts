@@ -34,7 +34,6 @@ export async function loadOkxConnectUi(): Promise<OkxConnectUi> {
           modals: "all",
         },
         language: "en_US",
-        restoreConnection: true,
       });
       return ui as unknown as OkxConnectUi;
     })().catch((error) => {
