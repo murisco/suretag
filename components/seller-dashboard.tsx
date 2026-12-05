@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPublicClient, createWalletClient, custom, defineChain, hexToString, http, type Address, type Hex } from "viem";
 import { formatProductPrice, getCountryOption } from "@/lib/country-currency";
+import { getLegacyWalletName, loadWalletConnectProvider, normalizeWalletChainId, type Eip1193Provider, type InjectedWalletChoice } from "@/lib/evm-wallets";
 import {
   ArrowLeft, ArrowRight, BadgeCheck, CheckCircle2, Clock3, ExternalLink,
   Inbox, LoaderCircle, LockKeyhole, PackageCheck, RefreshCw, Search, ShieldCheck, Wallet,
@@ -27,6 +28,7 @@ const X_LAYER = defineChain({
 });
 
 const REGISTRY_ADDRESS = process.env.NEXT_PUBLIC_SURETAG_REGISTRY_ADDRESS as Address | undefined;
+const WALLETCONNECT_PROJECT_ID = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || "";
 const publicClient = createPublicClient({
   chain: X_LAYER,
   transport: http(process.env.NEXT_PUBLIC_XLAYER_RPC_URL || "https://rpc.xlayer.tech", { timeout: 15_000, retryCount: 0 }),
@@ -154,9 +156,9 @@ type Claim = {
 const statuses: ClaimStatus[] = ["New", "Under review", "Approved", "Rejected"];
 const shortAddress = (address: string) => address ? address.slice(0, 7) + "…" + address.slice(-5) : "";
 
-async function signedRequest(address: Address, action: string, endpoint: string, extra: Record<string, unknown> = {}) {
-  if (!window.ethereum) throw new Error("Open SureTag inside your wallet browser to access your private workspace.");
-  const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum as any) });
+async function signedRequest(address: Address, provider: Eip1193Provider | null, action: string, endpoint: string, extra: Record<string, unknown> = {}) {
+  if (!provider) throw new Error("Connect your wallet to access your private SureTag workspace.");
+  const wallet = createWalletClient({ chain: X_LAYER, transport: custom(provider as any) });
   const chainId = await wallet.getChainId();
   if (chainId !== 196) throw new Error("Switch your wallet to X Layer (chain ID 196).");
   const challengeResponse = await fetch("/api/claims/challenge", {
@@ -248,6 +250,11 @@ function getDemoClaims(): Claim[] {
 export default function MySureTagDashboard({ demoMode = false }: { demoMode?: boolean }) {
   const [address, setAddress] = useState<Address | null>(null);
   const [chainId, setChainId] = useState<number | null>(null);
+  const [walletProvider, setWalletProvider] = useState<Eip1193Provider | null>(null);
+  const [walletConnectReady, setWalletConnectReady] = useState(false);
+  const [availableWallets, setAvailableWallets] = useState<InjectedWalletChoice[]>([]);
+  const walletProviderRef = useRef<Eip1193Provider | null>(null);
+  const walletConnectProviderRef = useRef<any>(null);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [submittedClaims, setSubmittedClaims] = useState<Claim[]>([]);
   const [submittedClaimsLoading, setSubmittedClaimsLoading] = useState(false);
@@ -274,21 +281,12 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const syncWallet = useCallback(async () => {
-    if (!window.ethereum) return;
-    try {
-      const [accounts, chainHex] = await Promise.all([
-        window.ethereum.request({ method: "eth_accounts" }),
-        window.ethereum.request({ method: "eth_chainId" }),
-      ]);
-      const list = Array.isArray(accounts) ? accounts as string[] : [];
-      setAddress((list[0] as Address) || null);
-      setChainId(typeof chainHex === "string" ? Number.parseInt(chainHex, 16) : null);
-    } catch {
-      setAddress(null);
-      setChainId(null);
-    }
-  }, []);
+  const publishWallet = (provider: Eip1193Provider, account: string, chain: unknown) => {
+    walletProviderRef.current = provider;
+    setWalletProvider(provider);
+    setAddress((account as Address) || null);
+    setChainId(normalizeWalletChainId(chain));
+  };
 
   useEffect(() => {
     if (demoMode) {
@@ -316,32 +314,173 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
         : "received");
       return;
     }
-    void syncWallet();
-    const onAccounts = (accounts: string[]) => setAddress((accounts?.[0] as Address) || null);
-    const onChain = (hex: string) => setChainId(Number.parseInt(hex, 16));
-    window.ethereum?.on?.("accountsChanged", onAccounts);
-    window.ethereum?.on?.("chainChanged", onChain);
-    return () => {
-      window.ethereum?.removeListener?.("accountsChanged", onAccounts);
-      window.ethereum?.removeListener?.("chainChanged", onChain);
+
+    let active = true;
+    const discovered = new Map<string, InjectedWalletChoice>();
+    const addWallet = (info: { uuid?: string; name?: string; icon?: string; rdns?: string }, provider: Eip1193Provider) => {
+      if (!provider || typeof provider.request !== "function") return;
+      for (const [key, item] of discovered.entries()) {
+        if (item.provider === provider) discovered.delete(key);
+      }
+      const name = info.name || getLegacyWalletName(provider);
+      const uuid = info.uuid || info.rdns || name;
+      discovered.set(uuid, { uuid, name, icon: info.icon, rdns: info.rdns, provider });
+      if (active) setAvailableWallets(Array.from(discovered.values()));
     };
-  }, [syncWallet, demoMode]);
+
+    const syncProvider = async (provider: Eip1193Provider) => {
+      try {
+        const [accounts, chain] = await Promise.all([
+          provider.request({ method: "eth_accounts" }),
+          provider.request({ method: "eth_chainId" }),
+        ]);
+        const list = Array.isArray(accounts) ? accounts as string[] : [];
+        if (!active || !list[0]) return;
+        publishWallet(provider, list[0], chain);
+      } catch {
+        // A wallet without an existing permission is connected only after an explicit user action.
+      }
+    };
+
+    const handleAnnouncement = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        info?: { uuid?: string; name?: string; icon?: string; rdns?: string };
+        provider?: Eip1193Provider;
+      }>).detail;
+      if (!detail?.provider) return;
+      addWallet(detail.info || {}, detail.provider);
+      if (!walletProviderRef.current) void syncProvider(detail.provider);
+    };
+
+    window.addEventListener("eip6963:announceProvider", handleAnnouncement);
+    window.dispatchEvent(new Event("eip6963:requestProvider"));
+
+    if (window.ethereum) {
+      const injected = window.ethereum as Eip1193Provider;
+      addWallet({ uuid: "legacy-window-ethereum", name: getLegacyWalletName(injected) }, injected);
+      void syncProvider(injected);
+      injected.on?.("accountsChanged", (accounts: string[]) => {
+        if (walletProviderRef.current !== injected) return;
+        setAddress((accounts?.[0] as Address) || null);
+        if (!accounts?.[0]) setChainId(null);
+      });
+      injected.on?.("chainChanged", (chain: unknown) => {
+        if (walletProviderRef.current === injected) setChainId(normalizeWalletChainId(chain));
+      });
+    }
+
+    if (WALLETCONNECT_PROJECT_ID) {
+      void loadWalletConnectProvider(
+        WALLETCONNECT_PROJECT_ID,
+        {
+          name: "SureTag",
+          description: "Access registered products, warranties and claims on X Layer.",
+          url: window.location.origin,
+          icons: [window.location.origin + "/suretag-icon.svg"],
+        },
+        X_LAYER.rpcUrls.default.http[0],
+      ).then(async provider => {
+        if (!active) return;
+        walletConnectProviderRef.current = provider;
+        setWalletConnectReady(true);
+        provider.on?.("accountsChanged", (accounts: string[]) => {
+          if (walletProviderRef.current !== provider) return;
+          setAddress((accounts?.[0] as Address) || null);
+          if (!accounts?.[0]) setChainId(null);
+        });
+        provider.on?.("chainChanged", (chain: unknown) => {
+          if (walletProviderRef.current === provider) setChainId(normalizeWalletChainId(chain));
+        });
+        provider.on?.("disconnect", () => {
+          if (walletProviderRef.current === provider) {
+            walletProviderRef.current = null;
+            setWalletProvider(null);
+            setAddress(null);
+            setChainId(null);
+          }
+        });
+        if (provider.session && !walletProviderRef.current) await syncProvider(provider);
+      }).catch(() => {
+        if (active) setWalletConnectReady(false);
+      });
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener("eip6963:announceProvider", handleAnnouncement);
+    };
+  }, [demoMode]);
 
   const connect = async () => {
     if (demoMode) return;
-    setError(""); setNotice("");
-    if (!window.ethereum) { setError("Open SureTag inside OKX Wallet or another EVM wallet browser."); return; }
+    setError("");
+    setNotice("");
+
     try {
-      const wallet = createWalletClient({ chain: X_LAYER, transport: custom(window.ethereum as any) });
-      const accounts = await wallet.requestAddresses();
-      let chain = await wallet.getChainId();
-      if (chain !== 196) {
-        await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
-        chain = await wallet.getChainId();
+      // Prefer a wallet explicitly injected into this browser. In ordinary Safari
+      // or Chrome, fall back to WalletConnect so the account page uses the same
+      // mobile-wallet route as the main SureTag registration page.
+      let provider: any = availableWallets[0]?.provider || window.ethereum || walletProviderRef.current;
+      if (!provider) {
+        provider = walletConnectProviderRef.current;
+        if (!provider && WALLETCONNECT_PROJECT_ID) {
+          provider = await loadWalletConnectProvider(
+            WALLETCONNECT_PROJECT_ID,
+            {
+              name: "SureTag",
+              description: "Access registered products, warranties and claims on X Layer.",
+              url: window.location.origin,
+              icons: [window.location.origin + "/suretag-icon.svg"],
+            },
+            X_LAYER.rpcUrls.default.http[0],
+          );
+          walletConnectProviderRef.current = provider;
+          setWalletConnectReady(true);
+        }
+        if (!provider) {
+          throw new Error("Wallet connection is unavailable. Please refresh SureTag and try again.");
+        }
+        if (!provider.session) await provider.connect();
+      } else {
+        const approved = await provider.request({ method: "eth_requestAccounts" });
+        if (!Array.isArray(approved) || !approved[0]) throw new Error("The wallet did not return an approved account.");
       }
-      setAddress(accounts[0] || null);
-      setChainId(chain);
-      if (accounts[0]) setNotice("Wallet connected. Your access is determined separately for each warranty.");
+
+      const accounts = await provider.request({ method: "eth_accounts" });
+      const list = Array.isArray(accounts) ? accounts as string[] : [];
+      if (!list[0]) throw new Error("The wallet did not return an approved account.");
+      let chain = normalizeWalletChainId(await provider.request({ method: "eth_chainId" }));
+      if (chain !== 196) {
+        try {
+          await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0xc4" }] });
+        } catch (switchError) {
+          const walletError = switchError as { code?: number };
+          if (walletError.code !== 4902) throw switchError;
+          await provider.request({
+            method: "wallet_addEthereumChain",
+            params: [{
+              chainId: "0xc4",
+              chainName: "X Layer",
+              nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 },
+              rpcUrls: [X_LAYER.rpcUrls.default.http[0]],
+              blockExplorerUrls: ["https://www.okx.com/web3/explorer/xlayer"],
+            }],
+          });
+        }
+        chain = normalizeWalletChainId(await provider.request({ method: "eth_chainId" }));
+      }
+      if (chain !== 196) throw new Error("Switch your wallet to X Layer (chain ID 196).");
+
+      publishWallet(provider, list[0], chain);
+      provider.on?.("accountsChanged", (accounts: string[]) => {
+        if (walletProviderRef.current !== provider) return;
+        setAddress((accounts?.[0] as Address) || null);
+        if (!accounts?.[0]) setChainId(null);
+      });
+      provider.on?.("chainChanged", (nextChain: unknown) => {
+        if (walletProviderRef.current === provider) setChainId(normalizeWalletChainId(nextChain));
+      });
+      setNotice("Wallet connected. Your access is determined separately for each warranty.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Wallet connection was cancelled.");
     }
@@ -358,7 +497,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     if (!address) { setClaims([]); setSelectedId(null); return; }
     setLoading(true); setError(""); setNotice("");
     try {
-      const result = await signedRequest(address, "seller-inbox", "/api/claims/inbox");
+      const result = await signedRequest(address, walletProvider, "seller-inbox", "/api/claims/inbox");
       setClaims(result.claims as Claim[]);
       setSelectedId(current => current && result.claims.some((claim: Claim) => claim.id === current) ? current : (result.claims[0]?.id || null));
     } catch (e) {
@@ -366,7 +505,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     } finally {
       setLoading(false);
     }
-  }, [address, demoMode]);
+  }, [address, walletProvider, demoMode]);
 
   async function loadOwnedProducts() {
     if (demoMode) { setOwnedProducts([sampleDemoProduct()]); setOwnedProductsLoaded(true); setOwnedProductsError(""); return; }
@@ -374,7 +513,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     setOwnedProductsLoading(true);
     setOwnedProductsError("");
     try {
-      const result = await signedRequest(address, "buyer-products", "/api/products/owned");
+      const result = await signedRequest(address, walletProvider, "buyer-products", "/api/products/owned");
       const rows = Array.isArray(result.products) ? result.products : [];
       const products = rows
         .filter((row: any) => String(row.ownerAddress || "").toLowerCase() === address.toLowerCase())
@@ -405,7 +544,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     setSubmittedClaimsLoading(true);
     setSubmittedClaimsError("");
     try {
-      const result = await signedRequest(address, "buyer-claims", "/api/claims/mine");
+      const result = await signedRequest(address, walletProvider, "buyer-claims", "/api/claims/mine");
       setSubmittedClaims((Array.isArray(result.claims) ? result.claims : []) as Claim[]);
       setSubmittedClaimsLoaded(true);
     } catch (e) {
@@ -561,7 +700,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
       publishProducts();
 
       try {
-        const metadataResult = await signedRequest(address, "seller-products", "/api/products/list");
+        const metadataResult = await signedRequest(address, walletProvider, "seller-products", "/api/products/list");
         const metadataRows = Array.isArray(metadataResult.products) ? metadataResult.products : [];
         for (const item of metadataRows) {
           const hash = String(item.productHash || "").toLowerCase();
@@ -771,7 +910,7 @@ export default function MySureTagDashboard({ demoMode = false }: { demoMode?: bo
     if (!address || updating) return;
     setUpdating(true); setError(""); setNotice("");
     try {
-      const result = await signedRequest(address, `seller-status:${claim.id}`, "/api/claims/status", {
+      const result = await signedRequest(address, walletProvider, `seller-status:${claim.id}`, "/api/claims/status", {
         claimId: claim.id, status,
       });
       setClaims(current => current.map(item => item.id === claim.id ? { ...item, status: result.status } : item));
