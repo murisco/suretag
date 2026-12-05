@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { isAddress } from "viem";
-import { consumeWalletChallenge, ensureClaimsSchema, getDb } from "@/lib/claims-db";
+import { ensureClaimsSchema, getDb, requireWalletSession } from "@/lib/claims-db";
 
 export const runtime = "nodejs";
 const ALLOWED = new Set(["New", "Under review", "Approved", "Rejected"]);
@@ -14,13 +14,7 @@ export async function POST(request: NextRequest) {
     if (!isAddress(address) || !/^[a-f0-9-]{36}$/i.test(claimId) || !ALLOWED.has(nextStatus)) {
       return Response.json({ error: "Invalid seller, claim or status." }, { status: 400 });
     }
-    const authorized = await consumeWalletChallenge({
-      address,
-      action: `seller-status:${claimId}`,
-      nonce: typeof body.nonce === "string" ? body.nonce : "",
-      message: typeof body.message === "string" ? body.message : "",
-      signature: typeof body.signature === "string" ? body.signature : "",
-    });
+    const authorized = await requireWalletSession(request, address);
     if (!authorized) return Response.json({ error: "Seller wallet authorization expired. Please retry." }, { status: 401 });
 
     await ensureClaimsSchema();
